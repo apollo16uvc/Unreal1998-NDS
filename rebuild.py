@@ -1,0 +1,196 @@
+"""Rebuild one or all recovered DS project revisions without any existing ROM."""
+from pathlib import Path
+import argparse, hashlib, json, os, shutil, struct, subprocess, sys, zipfile
+
+ROOT = Path(__file__).resolve().parent
+PROJECTS = {'1':ROOT/'history/1','2':ROOT/'history/2','3':ROOT/'history/3','4':ROOT/'history/4','5':ROOT/'history/5','6':ROOT/'history/6','7':ROOT/'history/7','8':ROOT/'history/8','9':ROOT/'history/9','10':ROOT/'history/10','11':ROOT/'history/11','12':ROOT/'history/12','13':ROOT/'history/13','14':ROOT/'history/14','15':ROOT/'history/15','16':ROOT/'history/16','17':ROOT/'history/17','18':ROOT/'history/18','19':ROOT/'history/19','20':ROOT/'history/20','21':ROOT/'history/21','22':ROOT/'history/22','23':ROOT/'history/23','24':ROOT/'history/24','25':ROOT/'history/25','26':ROOT/'history/26','27':ROOT/'history/27','28':ROOT/'history/28','29':ROOT/'history/29','30':ROOT/'history/30','31':ROOT/'history/31','32':ROOT/'history/32','33':ROOT/'history/33','34':ROOT/'history/34','35':ROOT/'history/35','36':ROOT/'history/36','37':ROOT/'history/37','38':ROOT/'history/38','39':ROOT/'history/39','40':ROOT/'history/40','41':ROOT/'history/41','42':ROOT/'history/42','43':ROOT/'history/43','44':ROOT/'history/44','45':ROOT/'history/45','45a':ROOT/'history/45a','46':ROOT/'history/46','47':ROOT/'history/47','48':ROOT/'history/48','49':ROOT/'history/49','50':ROOT/'history/50','51':ROOT/'history/51','53':ROOT}
+EXPECTED = {
+ '53':'1cda26a628d1f45d4b0e102d445c68932479f47e7bd84f559ef17b75efc9ac72',
+ '51':'fad68efd3d0de2ae02e7aaf535f7e71ef229cdbc9a292d4209b686d41da0f09b',
+ '50':'82841a2fe628bb398996571575c17c4db9bea5cec7d729c79e1700782dfd2c5a',
+ '49':'cf85b4cf0d37a95850d598fa23ecf71cd079e94b90fb454ec6f49d9b43d5b651',
+ '48':'27d7d1807f15a0ce5dd248e8a97b48687b8c0502d282a65aa27e7b33fe4737c5',
+ '47':'65cadcba970bc895ae1af9e7b3d96e005859a020e62bd4ce613466632383c7d5',
+ '46':'7a42b56e77bd9046ef1669efbab358f539251463e365f20ce67ae4521223adb8',
+ '45a':'670061e02f2fbc64bd31f64ef764be718aa1a217224e28018e02a89b21fb909b',
+ '45':'e447b3222a1fe41301c82d4aece1243d2acb7dc04d5c998dcfd7a48221a13cb1',
+ '44':'a806f1c716ad21d27c64250c61eac3aabadf47fbf4391f63b9a3ae175d0a8edc',
+ '43':'0ff51609a873ffccc914f22b4dd590cf88477fb17b4ef5968afd6cab1b70f030',
+ '42':'ad2fb1064408ec40027d6a4229ad720899425ccc5ac693fadb93c9cbcb33626a',
+ '41':'b2e104e16175aea207990f56e4a97635d32ccfaf77fac24b548b18dc2b73d486',
+ '40':'2fe1f5d64b18b671ababfeb4b88b16facf49bba45e7c0e9608a8af04e3f7b124',
+ '39':'5de757c0fe57930e40685d074088bf318fa58c7fde84cbff3d5acce9babe4a04',
+ '38':'0670801e934febe8d095224906b0db83099cf4a49041925ef948a47925b3f859',
+ '37':'9c9050ab30c5b6a1966ce2a3b75db0ad913f843fa5a72d662cc125517dc790ea',
+ '36':'eba0fe7f5fc65bcd1090fec54d6e1e54970b3f756aa83737c820bd844fd7c687',
+ '35':'cbc260ffbc53e21a6cecd3c143bbe6de68fc823114888e328e83a0c006e4113f',
+ '34':'94bc2c6315b467d1df9166f5f53ab95b1c69e41cab0a1644a1b1afc46e65f9b3',
+ '33':'5c82e899f0d04a336fd99cf7e9ae551855b31e919e8a5744924c807b985f1e0f',
+ '32':'c509a591c83af678bbe7db019e18dc55c807d8e20b3f193be6d3056572717092',
+ '31':'fe77f9fa2c82db2ea46c6f1d7bd1f240ce29fe365df655a8d56f735d75ca5158',
+ '30':'c15b10e55f3c43996f301be69cab8cbd22010f66b43450250db738af1b0856b5',
+ '29':'0d2edd2e383f8a8dab9722d70afc1a007520f4dd99cd686714becebdded86ee4',
+ '28':'55711053602c1ad7f6825e7a52139e5dc4690f93798e59c69f753103f005857a',
+ '27':'e6c54e0f89e6e2a3d3f2cadb964a84440bcb3c1c2c2079a7de023dff1bdd528f',
+ '26':'12cea9b72bcf8f96411684672558d04a7b70b50b008a271b88698d7e3b803da2',
+ '25':'6c8f10e55f6d331cead5c0cdb1577cd754bf1d7d2caa652935d53bad91d3884b',
+ '24':'1afb7907a2bbdf58d1da8fd8eb861e631bd2edc8a669d558335aa1534e6ecc5f',
+ '23':'25b5c2fd39ae121457a24f78380ea1754086724469c937faf28b9a3d658bee79',
+ '22':'381f535e07c1f9e74eaec425e3dd22b6883db794d4e659fb43c9626f9a7b2651',
+ '21':'ee9d6228b876df52c6717f6264f8815f914fb3112c0e5bcd4a6b5ed04c5418fd',
+ '20':'e1bc5eefb474bf7f4b5d6885e7f33cd01dbbd9d34537bbb576b5582cc5b11295',
+ '19':'60a87e69a2d50a84d17754b3c807ba1043642c570cd83081889dd8ab5b283cb3',
+ '18':'acd6f4bc5f0b534ed2a28db922e72cc15dd6cb090af63f1686684c7744af8587',
+ '17':'cef218cd36d39d1fa35be0145fd11c212aeef6b6ebe9484496ea216fd6ba80e2',
+ '16':'c219e71c33968904e5b49eb3cbdae80422805a391f4be71e9df7ab0ad2ea1378',
+ '15':'4b429012eaecc99de07f4bb794ab031922b37b74ac600d50a5c44961b3208066',
+ '14':'73d3e6d06a2e8fabab588117d31ad89261b8fefbb88db028d818944c3e276560',
+ '13':'01ed31edad1dc0f8c76c78f731ac2918f51f327c8596f3b73bd2378b9f031b32',
+ '12':'d0875c79a3a5a67dcd0011d84afe4b5f451e36db86149c1b7e3308cd11d683df',
+ '11':'e451b186e0df9fdce09beb566e43f580f96fd82102cf402b74e2f0f51f394110',
+ '10':'1ccb6d27f0b04dc1a08e3a9785eb8e3ccb4099a19149a4470a2a56bcf9873e78',
+ '9':'df5ec19705cead81ebb02a8e4a3d9c71a4e6210522acab49436eebf337450509',
+ '8':'1b045cf4bd81d26750ecf5d511b7061cd798648ffce17f51592445e6e5f0cc44',
+ '7':'dbbc20f949e96cbbfa4c739c0a519da4063707534a517cff5a6a26c77e725a0f',
+ '6':'7608b0798029bafa898abd39e2f75446dcc79eee75c39a66c4a3b8121f774abc',
+ '5':'da81ca9b911679e0bcdf9a2b05cd8f1f228a3a36f11daca9ee7fe733d2652a9f',
+ '4':'b8d6523494ae745e85eb59c8284c9922c6e082fbb2e05ee24cc5e2697e6837c8',
+ '1':'143cef2ea8fbee0e9201561d37c030c404950e988f0f2a83a13ae11001d5eed5',
+ '2':'569c9a4f585f22f9829543d3f290060665c12d07aba98ffa45d3a15596a9796e',
+ '3':'303d558db71f3330985aaee3e7a5eb06a5a715586314c608ea5dfaa3c98fbfad',
+}
+HUD_DIGEST = '484fa8bc9a02d78f62af592d4303d81c02c94b6af3145c58901f2adf5f8ece2e'
+SDK = 'skylyrac/blocksds@sha256:c5f19b95d9c2f312e6a68ea244d2ed5120203b4b82af9785937a349096f8e5e4'
+LOCAL_ID = 'sha256:c3a00d8d04a7d6cca42113fdef00f8fb5e3210b5f3234b73aa01b17a41f70ac4'
+
+def directory_order(rom, revision):
+    """Canonicalize NitroFS folder IDs only. ndstool assigns these in host enumeration order."""
+    nt,size=struct.unpack_from('<II',rom,64)
+    old=bytes(rom[nt:nt+size])
+    table=bytearray(old)
+    offset,_,count=struct.unpack_from('<IHH',old)
+    order=('maps','weapons','textures') if revision=='1' else ('textures','weapons','maps')
+    found={}
+    while old[offset]:
+        tag=old[offset]
+        n=tag&127
+        name=old[offset+1:offset+1+n].decode('ascii')
+        offset+=n+1
+        if tag&128:
+            directory,=struct.unpack_from('<H',old,offset)
+            found[name]=(directory-0xf000,offset)
+            offset+=2
+    if count!=4 or set(found)!=set(order) or {i for i,_ in found.values()}!={1,2,3}:
+        raise ValueError('Unexpected NitroFS layout. Check that the campaign assets were generated.')
+    for new_id,name in enumerate(order,1):
+        old_id,location=found[name]
+        table[8*new_id:8*new_id+8]=old[8*old_id:8*old_id+8]
+        struct.pack_into('<H',table,location,0xf000+new_id)
+    rom[nt:nt+size]=table
+
+def unpack_inputs(archive,root,revision):
+    # The original inputs archive remains usable for every revision. Only
+    # revision 10's two BG atlases, their optional AutoMag tiles and header differ.
+    with zipfile.ZipFile(archive) as z:
+        records=json.loads(z.read('index.json'))['3' if revision in ('4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') else revision]
+        for name,digest in records.items():
+            dest=root/'build'/name
+            if not dest.resolve().is_relative_to((root/'build').resolve()):
+                raise ValueError(name)
+            data=z.read('files/'+digest)
+            if hashlib.sha256(data).hexdigest()!=digest:
+                raise ValueError(name)
+            dest.parent.mkdir(exist_ok=True,parents=True)
+            dest.write_bytes(data)
+    if revision in ('10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+        pack=ROOT/'prebuilt'/('hud36.zip' if revision in ('36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') else 'hud10.zip')
+        digest='694d07d6b05f694b7107f14f40223fd10b571a0d5c34a12edbf5f4354b28b41c' if revision in ('36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') else HUD_DIGEST
+        if revision in ('38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+            pack=ROOT/'prebuilt/hud38.zip'
+            digest='4d09bf8d8d2dd3b52726344d51cd69795a25b90267996699b35712d499476897'
+        if hashlib.sha256(pack.read_bytes()).hexdigest()!=digest:
+            raise ValueError('HUD pack failed its checksum')
+        with zipfile.ZipFile(pack) as z:
+            for name in ('hud_assets.h','nitrofs/textures/hud.bin','nitrofs/textures/mag-hud.bin',
+                         'nitrofs/textures/touch.bin','nitrofs/textures/mag-touch.bin'):
+                (root/'build'/name).write_bytes(z.read(name))
+        (root/'build/nitrofs/textures/hud-pickups.bin').unlink(missing_ok=True)
+
+    if revision in ('22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+        # The common input archive predates the A5I3 colour correction.
+        with zipfile.ZipFile(ROOT/'prebuilt/particles22.zip') as z:
+            for name,digest in {
+                "vortex_effects.h": "5e76540cbf2df0db14a0764bb137052054cf9b28eaf39605604ace2959f762ad",
+                "nitrofs/textures/effects.bin": "2c9186b793e370954aa6a58673ab1a95570001a6f7385063bb91613fefa6d092",
+                "dispersion_assets.h": "15b50f28c16b5af1a72d00120ec8697cd2943ba9273aa36b7d2c8e1733ec6844"
+            }.items():
+                data=z.read(name)
+                if hashlib.sha256(data).hexdigest()!=digest:
+                    raise ValueError(name)
+                (root/'build'/name).write_bytes(data)
+
+def build(rev,args):
+    root=PROJECTS[rev]
+    def run(*cmd):
+        subprocess.run(cmd,check=True,cwd=root)
+    if args.inputs:
+        unpack_inputs(args.inputs,root,rev)
+    elif args.iso:
+        run(sys.executable,'tools/build_assets.py','--iso',args.iso.resolve(),
+            '--source',args.engine.resolve(),'--asset-root',args.assets.resolve())
+    if not args.verify_only:
+        for f in ('package_data.h','bsp_data.h','nitrofs/maps/vortex.uds','audio/vortex.s3m'):
+            if not (root/'build'/f).is_file():
+                raise SystemExit('Missing build/'+f+'. Supply --inputs or --iso and --engine.')
+        result=root/'unreal-ds.nds'
+        if result.exists() and result.stat().st_nlink>1:result.unlink()
+        # The pinned SDK image contains no Python interpreter.
+        if rev in ('6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') and not args.low_disk:
+            run(sys.executable,'tools/prepare_sfx.py')
+            if rev in ('7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+                run(sys.executable,'tools/prepare_music.py')
+        if rev in ('11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+            run(sys.executable,'tools/prepare_visibility.py')
+        if rev in ('14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+            run(sys.executable,'tools/prepare_lighting.py')
+        if rev in ('44','45','45a','46','47','48','49','50','51','53'):
+            run(sys.executable,'tools/prepare_character_strips.py')
+        if rev in ('43','44','45','45a','46','47','48','49','50','51','53'):
+            run(sys.executable,'tools/prepare_weapon_strips.py')
+        if args.native:
+            run('make','-j2','all','symbols')
+        elif args.low_disk:
+            run(sys.executable,'tools/build_sdk_low_disk.py','-j2','all','symbols')
+        else:
+            local=subprocess.run(['docker','image','inspect',LOCAL_ID],stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL).returncode==0
+            uid=['--user',f'{os.getuid()}:{os.getgid()}'] if hasattr(os,'getuid') else []
+            run('docker','run','--rm','--network=none',*uid,'-v',f'{root}:/work','-w','/work',
+                LOCAL_ID if local else SDK,'make','-j2','all','symbols')
+    result=root/'unreal-ds.nds'
+    data=bytearray(result.read_bytes())
+    if not args.verify_only:
+        directory_order(data,rev)
+        result.write_bytes(data)
+    digest=hashlib.sha256(data).hexdigest()
+    match=digest==EXPECTED[rev]
+    print('MATCH' if match else 'DIFFERENT',digest,result,flush=True)
+    return match
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('revision',choices=['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','all'],nargs='?',default='53')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--verify-only',action='store_true')
+    mode.add_argument('--inputs',type=Path,help='Generated input archive, for a clean build without the PC files')
+    mode.add_argument('--iso',type=Path,help='Original PC disc for a full asset conversion')
+    p.add_argument('--engine',type=Path,help='RedPandaProjects UnrealEngine source directory')
+    p.add_argument('--assets',type=Path,default=ROOT/'local/pc',help='Extracted PC data directory')
+    backend=p.add_mutually_exclusive_group()
+    backend.add_argument('--native',action='store_true',help='Run make with an installed BlocksDS SDK')
+    backend.add_argument('--low-disk',action='store_true',help='Use the recovered VFS Docker helper on Linux')
+    args=p.parse_args()
+    if args.iso and not args.engine:p.error('--iso also needs --engine')
+    revisions=PROJECTS if args.revision=='all' else [args.revision]
+    outcomes=[build(rev,args) for rev in revisions]
+    sys.exit(0 if all(outcomes) else 1)

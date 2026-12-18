@@ -1,0 +1,1574 @@
+020009d4 t .copybackward
+020009e4 t .copydone
+020009c0 t .copyforward
+02004d80 t .divsi3_skip_div0_test
+02004b64 t .udivsi3_skip_div0_test
+02000a2c t CIDLoop
+02020920 T CP15_CleanAndFlushDCache
+01007ad8 00000034 T CP15_CleanAndFlushDCacheRange
+02020914 T CP15_FlushDCache
+01007b0c 0000002c T CP15_FlushDCacheRange
+02020908 T CP15_FlushICache
+02020b28 T CP15_MPUDisable
+020009f8 t ClearMem
+02000a0c t ClrLoop
+02000a1c t CopyMem
+02092de4 00000001 b CurrVol
+020300e8 000000f0 r DOUBLE_POW5_INV_SPLIT2
+02030018 000000d0 r DOUBLE_POW5_SPLIT2
+0202ff48 000000d0 r DOUBLE_POW5_TABLE
+0202a410 00000012 T DynamicArrayDelete
+0202a424 00000016 T DynamicArrayGet
+0202a3f8 00000016 T DynamicArrayInit
+0202a43c 00000048 T DynamicArraySet
+0207813c 00000080 r ExCvt
+02092de8 00000010 b FatFs
+02092de6 00000002 b Fsid
+02000a40 t IPCSync
+01007d4c T IntrMain
+020781bc 0000000d r LfnOfs
+02093160 00000005 b Mutex
+02000928 t NotTWL
+00000218 a OFFSET_AUXIE
+0000021c a OFFSET_AUXIF
+00000210 a OFFSET_IE
+00000214 a OFFSET_IF
+00000208 a OFFSET_IME
+0202feec 00000058 r POW5_INV_OFFSETS
+0202fe98 00000054 r POW5_OFFSETS
+04000000 a REG_BASE
+02091f50 00000004 b SDcallback
+02077ee8 00000102 R SIN_LUT
+020201f4 00000018 t SendCommandByte
+0202020c 0000001c t SendCommandHwordByte
+020201d0 00000024 t SendString
+02077ce4 00000204 R TAN_LUT
+02000b80 t _DLDI_clearStatus
+02000b80 t _DLDI_isInserted
+02000b80 t _DLDI_readSectors
+02000b80 t _DLDI_shutdown
+02000b80 t _DLDI_startup
+02000b80 t _DLDI_writeSectors
+00000000 b _TLS_MODULE_BASE_
+0202fd40 00000008 t __CP15_CleanAndFlushDCacheRange_from_thumb
+02093730 00000008 t __CP15_CleanAndFlushDCacheRange_from_thumb
+0202fd78 00000008 t __CP15_FlushDCacheRange_from_thumb
+020788c0 r __FRAME_END__
+0202fd48 00000008 t ____aeabi_idiv0_from_arm
+0202fd68 00000008 t ____aeabi_ldiv0_from_arm
+01007e68 00000008 t ____ndsabi_coro_yield_from_thumb
+0200501c 000002ac T __adddf3
+02005ac8 00000190 T __addsf3
+020058f4 00000014 T __aeabi_cdcmpeq
+020058f4 00000014 T __aeabi_cdcmple
+020058d8 00000030 T __aeabi_cdrcmple
+02006088 00000014 T __aeabi_cfcmpeq
+02006088 00000014 T __aeabi_cfcmple
+02006078 00000024 T __aeabi_cfrcmple
+02005a1c 000000a0 T __aeabi_d2f
+0200596c 0000005c T __aeabi_d2iz
+020059c8 00000054 T __aeabi_d2uiz
+0200501c 000002ac T __aeabi_dadd
+02005908 00000014 T __aeabi_dcmpeq
+02005944 00000014 T __aeabi_dcmpge
+02005958 00000014 T __aeabi_dcmpgt
+02005930 00000014 T __aeabi_dcmple
+0200591c 00000014 T __aeabi_dcmplt
+0200563c 00000204 T __aeabi_ddiv
+020053d0 0000026c T __aeabi_dmul
+02005010 T __aeabi_drsub
+02005018 000002b0 T __aeabi_dsub
+02005314 00000048 T __aeabi_f2d
+02006100 0000005c T __aeabi_f2iz
+0200615c 00000054 T __aeabi_f2uiz
+02005ac8 00000190 T __aeabi_fadd
+0200609c 00000014 T __aeabi_fcmpeq
+020060d8 00000014 T __aeabi_fcmpge
+020060ec 00000014 T __aeabi_fcmpgt
+020060c4 00000014 T __aeabi_fcmple
+020060b0 00000014 T __aeabi_fcmplt
+02005ea4 00000160 T __aeabi_fdiv
+02005d0c 00000198 T __aeabi_fmul
+02005abc 0000019c T __aeabi_frsub
+02005ac4 00000194 T __aeabi_fsub
+020052ec 00000028 T __aeabi_i2d
+02005c60 00000020 T __aeabi_i2f
+02004d78 T __aeabi_idiv
+02004fc0 00000002 W __aeabi_idiv0
+02004fa0 00000020 T __aeabi_idivmod
+02005370 00000060 T __aeabi_l2d
+02005c90 0000007c T __aeabi_l2f
+02004fdc 0000001a T __aeabi_lasr
+02004fc0 00000002 W __aeabi_ldiv0
+020061e0 T __aeabi_ldivmod
+02004ff8 00000018 T __aeabi_llsl
+02004fc4 00000018 T __aeabi_llsr
+02006480 T __aeabi_lmul
+0202b508 0000001c W __aeabi_memcmp
+0202b508 0000001c W __aeabi_memcmp4
+0202b508 0000001c W __aeabi_memcmp8
+02020bd0 T __aeabi_memcpy
+02020c08 T __aeabi_memcpy4
+02020c08 T __aeabi_memcpy8
+02020cbc T __aeabi_memmove
+02020db8 T __aeabi_memset
+02020ddc T __aeabi_memset4
+02020ddc T __aeabi_memset8
+0202a3b8 T __aeabi_read_tp
+0202a3cc t __aeabi_read_tp_error_msg
+020052c8 00000024 T __aeabi_ui2d
+02005c58 00000028 T __aeabi_ui2f
+02004b64 T __aeabi_uidiv
+02004d58 00000020 T __aeabi_uidivmod
+0200535c 00000074 T __aeabi_ul2d
+02005c80 0000008c T __aeabi_ul2f
+020062b4 T __aeabi_uldivmod
+0209377c A __arm9i_end__
+02400000 A __arm9i_lma__
+00000368 a __arm9i_size__
+02093414 A __arm9i_start__
+0202f4e4 0000002e T __ascii_mbtowc
+0202d27c 00000016 T __ascii_wctomb
+02004ff8 00000018 T __ashldi3
+02004fdc 0000001a T __ashrdi3
+0202f1a0 00000158 T __atod_engine
+0202f2f8 00000120 T __atof_engine
+0202fd08 00000012 W __atomic_compare_exchange_ungetc
+0202e43c 00000008 W __atomic_exchange_ungetc
+0202e2b0 00000004 W __atomic_load_ungetc
+0202e2b4 00000004 W __atomic_store_ungetc
+020788c0 R __bothinit_array_end
+020788c0 R __bothinit_array_start
+020933e8 A __bss_end__
+0001a944 a __bss_size__
+02078aa4 A __bss_start
+02078aa4 A __bss_start__
+02078aa4 D __bss_vma
+0202e2b8 00000056 T __bufio_close
+0202b772 00000030 T __bufio_close_nf
+0202b5e0 0000002c T __bufio_fill_locked
+0202b60c 0000001a T __bufio_flush
+0202b57a 00000066 T __bufio_flush_locked
+0202b68c 00000070 T __bufio_get
+0202b564 00000016 t __bufio_lock
+0202b540 00000024 T __bufio_lock_init
+0202b640 0000004c T __bufio_put
+0202b6fc 00000076 T __bufio_seek
+0202b626 0000001a T __bufio_setdir_locked
+0202f4b0 00000010 T __ceil_log2pow5
+020061b8 00000014 T __clzdi2
+020061b0 00000008 T __clzsi2
+02005850 00000088 T __cmpdf2
+02006014 00000064 T __cmpsf2
+0202fd80 00000008 t __cothread_send_signal_veneer
+0202fd88 00000008 t __cothread_yield_signal_veneer
+020061cc 00000014 T __ctzsi2
+0202bd60 00000b2c T __d_vfprintf
+0202e704 00000a38 T __d_vfscanf
+02078aa4 D __data_end
+020788c4 A __data_start
+02091f2c 00000001 B __debugger_unit
+0200563c 00000204 T __divdf3
+02005ea4 00000160 T __divsf3
+02004d78 00000228 T __divsi3
+02000b88 T __dldi_data_end
+02004b00 T __dldi_end
+0000000e A __dldi_log2_size
+00004000 A __dldi_size
+02000b00 T __dldi_start
+0202d0dc 000000fc T __double_computeInvPow5
+0202cfdc 00000100 T __double_computePow5
+02091f2d 00000001 B __dsimode
+00000000 A __dtcm_data_size
+02ff4000 R __dtcm_data_start
+02ff7dc0 A __dtcm_data_top
+02ff4400 A __dtcm_end
+02078aa4 A __dtcm_lma
+00000040 A __dtcm_reserved_size
+00000400 a __dtcm_size
+02ff4000 R __dtcm_start
+02ff8000 R __dtcm_top
+0202cacc 000004ba T __dtoa_engine
+0202e310 0000012c T __dtox_engine
+02380000 R __eheap_end
+02093414 A __end__
+02005850 00000088 T __eqdf2
+02006014 00000064 T __eqsf2
+02380000 R __ewram_end
+020788c4 A __ewram_start
+020788c0 R __exidx_end
+020788b8 R __exidx_start
+02005314 00000048 T __extendsfdf2
+0202fc60 00000016 T __file_str_get
+0202fcb0 00000058 T __findenv
+020788c0 R __fini_array_end
+020788c0 R __fini_array_start
+0200596c 0000005c T __fixdfsi
+02006100 0000005c T __fixsfsi
+020059c8 00000054 T __fixunsdfsi
+0200615c 00000054 T __fixunssfsi
+02005370 00000060 T __floatdidf
+02005c90 0000007c T __floatdisf
+020052ec 00000028 T __floatsidf
+02005c60 00000020 T __floatsisf
+0200535c 00000074 T __floatundidf
+02005c80 0000008c T __floatundisf
+020052c8 00000024 T __floatunsidf
+02005c58 00000028 T __floatunsisf
+02078120 00000019 r __func__.0
+02005840 00000098 T __gedf2
+02006004 00000074 T __gesf2
+02078904 00000004 D __global_locale
+02004b50 00000014 T __gnu_thumb1_case_uhi
+02004b3c 00000012 T __gnu_thumb1_case_uqi
+02005840 00000098 T __gtdf2
+02006004 00000074 T __gtsf2
+020789e4 00000020 D __io_dldi_arm7_interface
+02093758 00000020 t __io_dsinand
+02093738 00000020 T __io_dsisd
+02ff7ff8 A __irq_flags
+00000100 A __irq_stack_size
+02ff7ffc A __irq_vector
+0202e1bc 00000018 T __isnand
+0202e274 00000010 T __isnanf
+0202e1bc 00000018 T __isnanl
+0202e1d4 00000028 T __issignaling
+0202e1d4 00000028 T __issignalingl
+01007e70 A __itcm_end
+02078ea4 A __itcm_lma
+00007e70 a __itcm_size
+01000000 A __itcm_start
+02005848 00000090 T __ledf2
+0200600c 0000006c T __lesf2
+0202e294 0000001c T __libc_fini_array
+0202b524 0000001c T __libc_init_array
+02026ad4 00000008 T __libnds_exit
+02020b64 T __libnds_mpu_jump_past_dtcm
+02020954 T __libnds_mpu_setup
+02093168 00000010 B __lock___libc_recursive_mutex
+0202cf88 0000000c T __log10Pow2
+0202cf94 0000000c T __log10Pow5
+0202f4a4 0000000c T __log2pow5
+02004fc4 00000018 T __lshrdi3
+02005848 00000090 T __ltdf2
+0200600c 0000006c T __ltsf2
+020235b4 00000360 T __malloc_free
+020228e8 00000ccc T __malloc_malloc
+0202e264 00000010 T __math_invalid
+0202e284 00000010 T __math_invalidf
+02030204 00000008 R __mbtowc
+020301e0 00000018 R __month_lengths
+0202f45c 00000028 T __mulPow5InvDivPow2
+0202f484 00000020 T __mulPow5divPow2
+020053d0 0000026c T __muldf3
+02006480 T __muldi3
+02005d0c 00000198 T __mulsf3
+0202b3d0 00000028 T __ndsabi_coro_make_noctx
+0202a384 T __ndsabi_coro_pop_noctx
+0202a350 T __ndsabi_coro_resume
+0202a368 T __ndsabi_coro_yield
+02020dec T __ndsabi_lwordset4
+02020c98 T __ndsabi_memcpy1
+02020c74 T __ndsabi_memcpy2
+02020e54 T __ndsabi_memset1
+02020cd8 T __ndsabi_rmemcpy
+02020da4 T __ndsabi_rmemcpy1
+02020de8 T __ndsabi_wordset4
+02005850 00000088 T __nedf2
+02006014 00000064 T __nesf2
+020933e8 A __noinit_end
+020933e8 A __noinit_start
+0202fd08 00000012 T __picolibc_non_atomic_compare_exchange_ungetc
+0202e43c 00000008 T __picolibc_non_atomic_exchange_ungetc
+0202e2b0 00000004 T __picolibc_non_atomic_load_ungetc
+0202e2b4 00000004 T __picolibc_non_atomic_store_ungetc
+0202cfb0 0000002c T __pow5Factor
+0202cfa0 00000010 T __pow5bits
+0202b3c0 00000008 T __retarget_lock_acquire
+0202b2c0 00000070 T __retarget_lock_acquire_recursive
+0202b390 00000030 T __retarget_lock_close
+0202b388 00000008 T __retarget_lock_init
+0202b27c 00000044 T __retarget_lock_init_recursive
+0202b3c8 00000008 T __retarget_lock_release
+0202b330 00000058 T __retarget_lock_release_recursive
+0202219c 0000001c T __sassert
+02022188 00000012 T __sassert_nofmt
+02ff4400 A __sbss_end
+00000000 a __sbss_size
+02ff4400 A __sbss_start
+02ff4400 A __sbss_start__
+0202fd70 00000008 t __scene_occluded_from_thumb
+0202fd50 00000008 t __scene_trace_from_thumb
+02000000 00000800 V __secure_area__
+0202fd60 00000008 t __setCpuClock_from_thumb
+0202d246 00000028 T __shiftright128
+02ff7ec0 A __sp_irq
+02ff7fc0 A __sp_svc
+02ff7dc0 A __sp_usr
+02078a0c 0000004c d __stdin
+0202bb7c 00000058 T __stdio_flags
+02078a58 0000004c d __stdout
+02005018 000002b0 T __subdf3
+02005ac4 00000194 T __subsf3
+00000100 A __svc_stack_size
+0202fd38 00000008 t __swiIntrWait_from_thumb
+0202fd58 00000008 t __swiWaitForVBlank_from_thumb
+00000000 A __sync_synchronize
+02078ad0 A __tbss_end
+0000002c A __tbss_size
+02078aa4 A __tbss_start
+02078aa4 A __tdata_end
+00000000 A __tdata_size
+02078aa4 A __tdata_start
+0202fd98 T __text_end
+02000800 T __text_start
+01007cec 00000004 T __tls
+02093414 A __tls_end
+0000002c A __tls_size
+020933e8 A __tls_start
+02005a1c 000000a0 T __truncdfsf2
+02093e30 A __twl_bss_end__
+000006b4 a __twl_bss_size__
+0209377c A __twl_bss_start__
+02093e30 A __twl_end__
+02093e30 A __twl_noinit_end__
+02093e30 A __twl_noinit_start__
+0202d688 00000180 T __tzcalc_limits
+02093388 00000058 B __tzinfo
+020788ec 0000000c D __tzname_dst
+020788f8 0000000c D __tzname_std
+020062f0 0000018e T __udivmoddi4
+02004b64 000001f4 T __udivsi3
+0202bbd4 0000004a t __ultoa_invert
+0202d1d8 0000006e T __umul128
+00000000 A __usr_stack_size
+0202f514 000001e8 T __utf8_mbtowc
+0202d294 000000c0 T __utf8_wctomb
+020301d8 00000008 R __wctomb
+02026adc 0000010c T _exit
+02091f54 000001dc b _gm_
+02000b00 T _io_dldi_stub
+02fffe70 a _libnds_argv
+00000028 00000004 B _locale
+00000004 00000024 B _localtime_buf
+02000800 T _start
+020350f8 00000006 r a.4
+0207d048 00000004 b active_batches.22
+02009344 000000a8 t actor_ambient_sample
+020704ec 000001a0 r actor_sound_bytes
+020707c4 000000d0 r actor_sound_ids
+0207068c 00000068 r actor_sound_loops
+0200dcb0 000003e4 t actor_sound_play
+020706f4 000000d0 r actor_sound_ticks
+0208998c 000001e0 b actor_voices
+0200b09c 00000114 t actor_volume
+02087170 00000078 b alpha_material
+0208992c 00000060 b ambient_last_audible
+02078ae4 0000001a b amounts.7
+02009714 0000009c t animation_frame
+02078964 00000004 d applied.39
+02009a78 0000006c t apply_music
+0207adac 00000028 B arm7_diagnostics
+0209214c 00000004 b arm7con
+02092148 00000004 b arm7console
+02034da8 00000318 r art.0
+02022140 00000048 t assert_print_epilogue
+020220dc 00000064 t assert_print_prelude
+0202f8f4 000002e0 T atan
+0202dd8c 00000194 T atan2
+0202dd8c 00000194 T atan2l
+02030210 00000020 r atanhi
+0202f8f4 000002e0 T atanl
+02030230 00000020 r atanlo
+020897e8 00000004 b audio_ambient_active
+0208990c 00000004 b audio_ambient_evictions
+02089928 00000004 b audio_ambient_handoffs
+02089914 00000004 b audio_ambient_rejects
+02089918 00000004 b audio_cache_rejects
+02089764 00000004 b audio_clock
+02088730 00000004 b audio_coalesced
+020897ec 00000004 b audio_deaths
+020099a8 000000d0 t audio_evict_idle
+02089804 00000004 b audio_expired
+020897fc 00000004 b audio_focus_until
+02089910 00000004 b audio_handle_rejects
+020897f8 00000004 b audio_inaudible
+020897f4 00000004 b audio_landings
+02088734 00000004 b audio_load_errors
+020897f0 00000004 b audio_pain
+0208980c 00000100 b audio_pending
+02089808 00000004 b audio_pending_count
+02089924 00000004 b audio_pinned_sample
+0200b1b0 00000140 t audio_preempt
+0200e094 000000c8 t audio_prepare_map
+02089920 00000004 b audio_requests
+02089800 00000004 b audio_retries
+0208991c 00000004 b audio_started
+0208872c 00000004 b audio_voice_preemptions
+020176f4 00000030 T automag_select
+02017724 00000390 T automag_tick
+020351d4 00000006 r axes.37
+020350f0 00000006 r b.3
+02078d14 00000004 b background
+02034d8c 0000001c r banks
+02080060 00000f00 b batch_indices
+010008ec 00000144 t behind_cover
+02078100 00000020 R bgControl
+02026710 00000074 T bgGetGfxPtr
+020266d0 00000040 T bgGetMapPtr
+02026580 00000048 T bgInit
+020264dc 000000a4 T bgInitHidden
+020265c8 000000a4 T bgInitHiddenSub
+0202666c 00000048 T bgInitSub
+020921f8 00000008 B bgIsTextLut
+020780e0 00000020 R bgScrollTable
+020266b4 0000001c T bgSetPriority
+02092200 00000140 B bgState
+020780c0 00000020 R bgTransform
+020263f4 000000e8 T bgUpdate
+02082bc0 00000020 b blast_alt_ids
+0203736c 00000010 r blast_alt_palette
+02082c24 00000028 b blue_ids
+0203739c 00000010 r blue_palette
+02089dd4 00000004 b bob_phase
+02077a90 0000000f r bolt_rgb
+02089bb8 00000004 b bottom
+02078d58 00000004 b bound_name
+02088658 000000b0 b bsp_scene
+0201080c 00003110 t bsp_view
+0202196c 00000056 T build_argv
+0209315c 00000004 b cache_entries
+0202aee0 000000ac T cache_init
+0202aed0 00000010 T cache_initialized
+02093158 00000004 b cache_mem
+02093154 00000004 b cache_num_sectors
+0202affc 000000b0 T cache_sector_add
+0202af8c 00000070 T cache_sector_get
+0202b0ac 0000004c T cache_sector_invalidate
+0200a0b4 00000148 t cache_sound.part.0
+02078920 0000000c d cached_amount.1
+02078aa4 0000000c b cached_icon.2
+0207df58 00000020 b cached_stats.26
+02023914 0000004c T calloc
+02089de0 00003170 b campaign
+0200aedc 000000bc t campaign_audio_reset
+0201a474 00000080 T campaign_damage
+0201ae98 00000578 T campaign_init
+0201e90c 00000036 T campaign_muzzle
+0201ac18 0000017c T campaign_open
+0208cf50 000000cc b campaign_player
+0201b410 00000028 T campaign_release
+0201b680 0000017c T campaign_shot
+0201b438 00000020 T campaign_string
+0201b48c 000001f4 T campaign_throw_flare
+0201b7fc 00003110 T campaign_tick
+0201b458 00000034 T campaign_toggle_item
+02019aa8 00000374 t campaign_trace
+0201e944 0000015c T campaign_weapon_tick
+0201ad94 00000104 T campaign_zone
+02077bd8 0000001a r capacity.0
+02030af4 0000001a r capacity.5
+02027bac 0000005c T cardPolledTransfer
+02027c08 0000017c T cardRead
+02026784 0000006c T cardReadArm7
+020235b4 00000360 T cfree
+02019e6c 00000078 t chair_slump
+02056d6c 000001f4 r character_0
+02056c48 00000124 r character_1
+02053d90 00000c8c r character_10
+02055fc4 00000230 r character_11
+02055e48 0000017c r character_12
+02053590 00000800 r character_13
+020528b4 00000cdc r character_14
+02051bd8 00000cdc r character_15
+02055bf0 00000258 r character_16
+020559f4 000001fc r character_17
+02050e04 00000dd4 r character_18
+0205594c 000000a8 r character_19
+02056bc4 00000084 r character_2
+020557e8 00000164 r character_20
+02050030 00000dd4 r character_21
+02055750 00000098 r character_22
+0204f40c 00000c24 r character_23
+02055640 00000110 r character_24
+0204e308 00001104 r character_25
+02056a8c 00000138 r character_3
+02056724 00000368 r character_4
+0205660c 00000118 r character_5
+020564b8 00000154 r character_6
+02056420 00000098 r character_7
+020561f4 0000022c r character_8
+02054a1c 00000c24 r character_9
+0204e128 000001e0 r character_streams
+0202b158 000000e8 T chdir
+02000978 t checkARGV
+02026388 0000006c T checkIfText
+01007e30 t check_and_clear_advance
+01007e38 t check_and_clear_end
+01007e04 t check_and_clear_next_thread
+020282d0 0000014c t check_fs
+02035100 00000048 r circle.5
+02018d74 00000120 t clear_at
+01007df8 t clear_threads_and_exit
+0202aabc 0000006c T close
+0201f794 00000096 t collides
+020875a8 000000b0 b combat
+0201721c 00000020 T combat_campaign_reset
+0201723c 00000090 T combat_trace
+020221b8 00000026 t comutex_acquire
+0202252c 00000020 t comutex_release.constprop.0
+02023e9c 0000046c t con_write
+02024898 00000068 T consoleArm7Flush
+0202480c 00000048 T consoleClear
+020246c0 00000048 T consoleDemoInit
+02024694 0000002a T consoleInit
+0202454c 00000148 T consoleInitEx
+02024308 00000244 T consoleLoadFont
+02023d84 00000118 t consolePrintChar.part.0
+02024708 00000034 T consolePrintString
+0202473c 000000d0 T consolePrintUnsigned
+0202487c 0000001c T consoleSetColor
+02024854 00000028 T consoleSetCursor
+02078b10 00000200 b console_colors
+02023b44 000001ba t console_handle_sgr
+0208d01c 00000004 b console_open
+02ff4000 00000400 d corner_cache
+02035304 00000068 r corona_defs
+020827a8 0000000d b corona_fade
+02021ff0 00000040 T cosLerp
+02092378 00000004 b cothread_active_thread
+02026d94 00000088 t cothread_delete_internal
+01007cf8 00000004 T cothread_list
+02026e1c 0000001c T cothread_main
+01007c98 00000054 T cothread_send_signal
+02026ee0 00000158 T cothread_start
+01007cf4 00000004 T cothread_threads_count
+01007cf0 00000004 T cothread_threads_waiting_count
+02026e38 00000020 T cothread_yield
+02026e58 00000088 T cothread_yield_irq
+01007c48 00000050 T cothread_yield_signal
+020789d1 00000001 d count
+020848ec 00000004 b cover_count
+020848f0 000002a0 b covers
+02028990 00000128 t create_chain
+020351b0 00000024 r cue_ids.33
+020789dc 00000004 d currentConsole
+02092158 0000004c b currentCopy
+020789d0 00000001 D current_drive_index
+02089ccc 00000004 b current_map
+020785c4 000001f2 r cvt1.1
+02078508 000000bc r cvt2.0
+02019774 00000334 t cylinder_fraction
+02077b40 00000014 r damage.2
+02019ee4 00000590 t damage_actor
+020933e4 00000004 B daylight
+020498c0 00000480 r debris_0_pos
+020497cc 00000018 r debris_10_pos
+020497a0 0000002a r debris_11_pos
+0204971c 00000084 r debris_12_pos
+02049278 000004a4 r debris_13_pos
+02049128 00000150 r debris_14_pos
+02049054 000000d2 r debris_15_pos
+02048f88 000000cc r debris_16_pos
+02048e80 00000108 r debris_17_pos
+0204989c 00000024 r debris_1_pos
+02049884 00000018 r debris_2_pos
+02049870 00000012 r debris_3_pos
+02049858 00000018 r debris_4_pos
+02049838 0000001e r debris_5_pos
+02049824 00000012 r debris_6_pos
+02049810 00000012 r debris_7_pos
+020497f8 00000018 r debris_8_pos
+020497e4 00000012 r debris_9_pos
+02009f80 00000070 t debris_at.part.0
+02084038 00000004 b debris_count
+0200f150 0000042c t debris_draw
+020848c4 00000004 b debris_drawn
+0208403c 00000880 b debris_list
+02048b68 00000318 r debris_meshes
+020848bc 00000004 b debris_omitted
+0204c5ec 00000200 r debris_pal0
+0204c1dc 00000010 r debris_pal1
+0204bdcc 00000010 r debris_pal2
+0204b9bc 00000010 r debris_pal3
+0204b3bc 00000200 r debris_pal4
+0204afac 00000010 r debris_pal5
+0204a9ac 00000200 r debris_pal6
+0204a3ac 00000200 r debris_pal7
+02049dac 00000200 r debris_pal8
+020848c0 00000004 b debris_points
+0204cbec 00000090 r debris_streams
+0204c7ec 00000400 r debris_tex0
+0204c1ec 00000400 r debris_tex1
+0204bddc 00000400 r debris_tex2
+0204b9cc 00000400 r debris_tex3
+0204b5bc 00000400 r debris_tex4
+0204afbc 00000400 r debris_tex5
+0204abac 00000400 r debris_tex6
+0204a5ac 00000400 r debris_tex7
+02049fac 00000400 r debris_tex8
+020848c8 00000024 b debris_texture_ids
+02049d40 0000006c r debris_textures
+0201a4f4 00000724 t debris_tick
+02020a04 t debug_mode
+020788d0 d debugmasks
+020781dc 00000300 R default_fontTiles
+020789d3 00000001 d delay
+0206e3a8 00000078 r detail_door_material
+02086a74 00000108 b detail_ids
+02009850 00000130 t detail_init
+0206e420 000001e0 r detail_mover
+0206e364 00000042 r detail_parent
+02086a70 00000004 b detail_uploads
+0206e600 00000ac8 r detail_world
+01003710 00000a10 t detail_world_draw
+020216ac 00000040 T deviceIoGetFunctionFromIndex
+02021610 00000050 T deviceIoGetIndexFromDrive
+02021660 0000004c T deviceIoGetIndexFromPath
+02091f14 00000014 b devices
+0207d044 00000004 b diagnostic_frame.21
+0207ada8 00000004 B diagnostic_hw_polygons
+0207ada4 00000004 B diagnostic_hw_vertices
+0207ada0 00000004 B diagnostic_overflows
+0207ad9c 00000004 B diagnostic_underflows
+02007fe8 00001084 T diagnostics_draw
+02007bd8 00000090 T diagnostics_geometry
+02007b88 00000050 T diagnostics_poll
+02007dc4 00000224 T diagnostics_pose
+02007c68 00000060 T diagnostics_reset
+02007cc8 000000fc T diagnostics_sample
+020064d4 00000080 t digit.constprop.0
+02028b94 0000004c t dir_alloc
+02027f60 000000e8 t dir_clear
+02028be0 000001e0 t dir_find
+02028ab8 000000dc t dir_next
+020291c8 000002e4 t dir_register
+020281d4 0000009c t dir_sdi
+02082b70 00000050 b disp_bolt_ids
+0203ac5c 00000014 r disp_bolt_material
+0203add8 0000005a r disp_bolt_points
+0203ad60 00000078 r disp_bolt_triangles
+0203ac70 000000f0 r disp_bolt_uv
+02082c92 00000002 b disp_charge_handle
+02082c90 00000002 b disp_fly_handle
+02082c88 00000004 b disp_fly_loaded
+02082c8c 00000004 b disp_fly_started
+0204575c 00000010 r disp_fx_palette_0
+02044f4c 00000010 r disp_fx_palette_1
+0204473c 00000010 r disp_fx_palette_2
+02043f2c 00000010 r disp_fx_palette_3
+0204371c 00000010 r disp_fx_palette_4
+02042f0c 00000010 r disp_fx_palette_5
+020426fc 00000010 r disp_fx_palette_6
+02041eec 00000010 r disp_fx_palette_7
+020416dc 00000010 r disp_fx_palette_8
+02040ecc 00000010 r disp_fx_palette_9
+02040e7c 00000028 r disp_fx_palettes
+02040ea4 00000028 r disp_fx_pixels
+0204576c 00000800 r disp_fx_pixels_0
+02044f5c 00000800 r disp_fx_pixels_1
+0204474c 00000800 r disp_fx_pixels_2
+02043f3c 00000800 r disp_fx_pixels_3
+0204372c 00000800 r disp_fx_pixels_4
+02042f1c 00000800 r disp_fx_pixels_5
+0204270c 00000800 r disp_fx_pixels_6
+02041efc 00000800 r disp_fx_pixels_7
+020416ec 00000800 r disp_fx_pixels_8
+02040edc 00000800 r disp_fx_pixels_9
+02082b10 00000060 b disp_hit_ids
+0203ee6c 00000010 r disp_hit_palette_0
+0203ce5c 00000010 r disp_hit_palette_1
+0203ae4c 00000010 r disp_hit_palette_2
+0203ae34 0000000c r disp_hit_palettes
+0203ae40 0000000c r disp_hit_pixels
+0203ee7c 00002000 r disp_hit_pixels_0
+0203ce6c 00002000 r disp_hit_pixels_1
+0203ae5c 00002000 r disp_hit_pixels_2
+020373cc 00000800 r disp_power_glow
+020373bc 00000010 r disp_power_glow_palette
+02082c80 00000002 b disp_power_handle
+02082b04 00000008 b disp_power_ids
+02078968 00000004 d disp_power_loaded
+02037bcc 00000200 r disp_power_palette
+02037dcc 00000400 r disp_power_pixels
+020381cc 00002940 r disp_power_points
+02082b0c 00000004 b disp_power_skin
+02082c84 00000004 b disp_power_until
+0203ab0c 00000150 r disp_spark_points
+0201742c 0000000c T dispersion_max_ammo
+020174e0 000000a8 T dispersion_pose
+02017438 00000040 T dispersion_select
+02017588 0000016c T dispersion_tick
+02017478 00000068 T dispersion_upgrade
+020221e0 000002f0 t dispose_chunk.constprop.0
+0202caa4 00000028 t div10
+020269b8 000000b0 T dldiGetInternal
+020269ac 0000000c T dldiGetMode
+02026a68 00000020 T dldiGetStubDataEnd
+02026a88 00000008 T dldiGetStubEnd
+02026888 0000003a t dldi_arm7_clear_status
+020268c4 0000003a t dldi_arm7_is_inserted
+020267f0 0000005a t dldi_arm7_read_sectors
+0202684c 0000003a t dldi_arm7_shutdown
+02026900 00000050 t dldi_arm7_startup
+02026950 0000005a t dldi_arm7_write_sectors
+02000b88 t dldi_data_end
+020789e0 00000001 d dldi_mode
+02000b00 t dldi_start
+02093150 00000004 b dldi_stub_space_sectors
+02020e80 T dmaSetParams
+02020e9c T dmaStopSafe
+02077b68 00000014 r down_start
+0207ad80 00000004 b draw10
+0200d7ac 00000504 t draw_fan_panel
+01004120 000003a0 t draw_flash
+010044c0 000011f8 t draw_textured_world_batch
+01001ec0 0000057c t draw_world_strip
+02020a1c t dsi_mode
+020788dc d dsimasks
+020788c4 d dsmasks
+02089c88 0000000c b duct_color
+02089c80 00000004 b duct_entry
+02077aa0 00000060 r duct_lights
+0204df04 00000224 r dynamic_0
+0204deb8 0000004c r dynamic_1
+0204dd7c 00000028 r dynamic_10
+0204dd1c 0000005e r dynamic_11
+0204db90 0000018c r dynamic_12
+0204dac4 000000ca r dynamic_13
+0204d918 000001ac r dynamic_14
+0204d6b8 00000260 r dynamic_15
+0204d4b4 00000202 r dynamic_16
+0204d190 00000324 r dynamic_17
+0204cc7c 00000514 r dynamic_18
+0204de90 00000028 r dynamic_2
+0204de78 00000016 r dynamic_3
+0204de50 00000028 r dynamic_4
+0204de14 0000003a r dynamic_5
+0204ddfc 00000016 r dynamic_6
+0204dde4 00000016 r dynamic_7
+0204ddbc 00000028 r dynamic_8
+0204dda4 00000016 r dynamic_9
+0200e3d0 0000019c t effect_quad
+02082c7c 00000004 b effect_texture
+02082c78 00000004 b effect_texture_ready
+0202a27c T enterException
+02078908 00000004 D environ
+00000000 00000004 B errno
+0202a2f0 T exceptionC
+0209234c 00000004 B exceptionMsg
+0202a2f8 T exceptionRegisters
+0202a2f4 T exceptionStack
+02021de4 00000174 T exceptionStatePrint
+0202d26e 0000000e T exit
+02082c4c 00000020 b explosion_ids
+020373ac 00000010 r explosion_palette
+02015e28 0000018e t export_next
+02077b54 00000014 r extra.3
+02092348 00000004 B fake_heap_end
+02092344 00000004 B fake_heap_start
+0207e044 00000004 b fan_extra_polys
+0207e040 00000004 b fan_extra_vertices
+0207e048 00000004 b fan_step
+0202a484 000000f8 T fatGetDefaultCwd
+0202a614 00000128 t fatInit.part.0
+0202a73c 00000024 T fatInitDefault
+0202a760 00000066 T fatInitLookupCache
+02021898 00000028 T fat_chdir
+020218c0 00000060 T fat_chdrive
+02021800 00000040 T fat_close
+02092dfb 00000001 b fat_initialized
+02021920 0000004c T fat_isdrive
+02021840 00000058 T fat_lseek
+020216ec 000000ac T fat_open
+02021798 00000034 T fat_read
+020217cc 00000034 T fat_write
+0202ab88 00000024 T fatfs_error_to_posix
+0202abac 00000028 T fatfs_timestamp_to_fattime
+0202b7a2 00000016 T fclose
+0202b7b8 00000094 T fdopen
+0202b84c 0000001a T fflush
+0202e444 00000044 T fgetc
+02007964 000000d8 t field
+02027984 00000034 T fifoCheckAddress
+020279b8 00000034 T fifoCheckDatamsg
+020279ec 00000034 T fifoCheckValue32
+020270ac 000000ac t fifoFillTxFifoFromBuffer
+0202770c 0000007c T fifoGetAddress
+020272e8 000000dc T fifoGetDatamsg
+02027788 0000007c T fifoGetValue32
+02027a20 00000138 T fifoInit
+02027804 00000008 t fifoInternalRecvInterrupt
+02027160 000000c4 t fifoInternalSend.part.0
+02027158 00000008 t fifoInternalSendInterrupt
+02027b58 00000034 T fifoMutexAcquire
+02027b8c 00000020 T fifoMutexRelease
+020273c4 00000348 t fifoReadRxFifoAndProcessBuffer
+02027264 00000084 T fifoSendDatamsg
+02027224 00000040 T fifoSendValue32
+020278dc 000000a8 T fifoSetDatamsgHandler
+0202780c 000000d0 T fifoSetValue32Handler
+02092414 00000040 b fifo_address_data
+020924d4 00000040 b fifo_address_func
+020925a0 00000040 b fifo_address_queue
+02027038 00000074 t fifo_buffer_wait_block
+02092560 00000040 b fifo_data_queue
+02092394 00000040 b fifo_datamsg_data
+02092454 00000040 b fifo_datamsg_func
+0209251c 00000004 b fifo_free_queue
+02092380 00000010 b fifo_mutex
+02092390 00000001 b fifo_rx_processing
+02092514 00000004 b fifo_rx_queue
+02092518 00000004 b fifo_tx_queue
+020923d4 00000040 b fifo_value32_data
+02092494 00000040 b fifo_value32_func
+02092520 00000040 b fifo_value32_queue
+020789d8 00000001 d firstConsoleInit.0
+02088738 00000004 b flare_burn_end
+0208873c 00000002 b flare_burn_handle
+02077a8c 00000003 r flare_rgb
+0200a8ec 00000170 t flash_add.constprop.0
+0207e05c 00000004 b flash_extra_polys
+0207e058 00000004 b flash_extra_vertices
+0200fc28 00000be4 t flash_interior
+0200efd4 0000017c t flash_model.constprop.0
+02077814 0000007e r flash_palette
+0207e054 00000004 b flash_spare_polys
+0207e050 00000004 b flash_spare_vertices
+0208dd48 00000200 b flashes
+02087004 00000004 b floor_only_textures
+020871e8 000001e0 b floor_texture_ids
+02087008 00000078 b floor_texture_sizes
+0202e1fc 00000066 T fmax
+0202e1fc 00000066 T fmaxl
+02089c94 00000004 b fog_density
+02089c98 00000004 b fog_zone
+02028dc0 00000408 t follow_path
+0202b866 0000003a T fopen
+02089bc0 00000004 b fps
+02089bc4 00000004 b fps_frames
+02089bc8 00000004 b fps_start
+02078970 00000008 d frame_ids
+0202b8a0 000001a8 T fread
+020235b4 00000360 T free
+0209237c 00000004 b free_fn
+02092dfc 0000023c b fs_info
+0209377c 000006b4 b fs_info_twl
+02093148 00000004 b fs_initialized
+02093138 00000010 b fs_io
+0202ba48 00000040 T fseek
+0202ba88 00000040 T fseeko
+0202bac8 0000003c T ftell
+02082c6c 00000004 b fx_omitted
+02082c74 00000004 b fx_polygons
+02082c70 00000004 b fx_vertices
+020093ec 0000008c t game_texture_for
+020873c8 000001e0 b game_texture_ids
+020351dc 00000010 r gaps.38
+02077c28 00000020 r gear.4
+0207d034 00000004 b generation.12
+02007ad0 000000b8 t geometry
+0202a3f0 T getCPSR
+02026be8 0000000a T getHeapEnd
+02026bf4 0000000c T getHeapLimit
+0202811c 000000b8 t get_fat.isra.0
+0202b264 00000018 T get_io_dsinand
+0202b240 00000024 T get_io_dsisd
+02027e3c 000000dc t get_ldnumber
+0202e444 00000044 T getc
+0202e444 00000044 T getc_unlocked
+0202f4c0 00000024 T getenv
+0202e680 00000084 t getmb
+0202fd1c 0000001c T gettimeofday
+0208d2f8 00000a00 b gib_lights
+02025ba0 00000078 T glAssignColorTable
+02025930 00000064 T glBindTexture
+020261e8 00000038 T glClearColor
+02026248 00000020 T glClearFogEnable
+02026220 00000028 T glClearPolyID
+02025994 0000020c T glColorTableNtr
+02025644 000000ac T glDeleteTextures
+02024b78 0000020c T glFrustumf32
+020256f0 000000b8 T glGenTextures
+02025c68 0000002c T glGetColorTablePointer
+02026160 00000088 T glGetInt
+02025c50 00000018 T glGetTexturePointer
+020921a8 00000050 B glGlob
+0202540c 00000238 T glInit
+020257a8 000000c4 T glLockVRAMBank
+02024dec 00000068 T glResetMatrixStack
+02025c94 000004cc T glTexImageNtr2D
+02025c18 00000038 T glTexParameter
+0202586c 000000c4 T glUnlockVRAMBank
+020249d0 00000050 t glWaitForGfxIdle
+020925e4 00000800 b global_fifo_pool
+020925e0 00000004 b global_pool_free_words
+0200ebf4 000003e0 t glow_arc
+0208277c 00000004 b glow_arcs
+0200a1fc 00000204 t glow_clear
+02009520 00000080 t glow_depth
+0200ea80 00000174 t glow_draw
+02082780 00000004 b glow_lamps
+020827b8 00000004 b glow_last_tick
+02082784 00000004 b glow_mask
+0203536c 00002000 r glow_masks
+020827bc 00000008 b glow_textures
+02024d84 00000068 T gluPerspectivef32
+0202f6fc 000001f8 T gmtime_r
+0208df48 00000a30 b grid
+02092df8 00000001 b has_been_called.0
+0208f6cc 00000004 b hazard_count
+0208f6d0 00000800 b hazard_ids
+020350c0 00000020 r headings.2
+02092340 00000004 b heap_start
+0207e034 00000004 b heard_jumps.45
+0207d03c 00000004 b hud_frame.18
+0208d020 00000004 b hud_ready
+0202df20 0000029c T hypot
+0202df20 0000029c T hypotl
+02077b7c 00000014 r idle_start
+02077894 000001f8 r impact_rgb
+020219c4 0000013c W initSystem
+02022780 00000064 t init_mparams.isra.0
+020224d0 0000003c t init_top.constprop.0
+02030250 00000004 r initial_env
+02020928 t inner_loop
+02089c84 00000004 b inside_shaft
+02006554 00000218 t instrument
+02026d24 00000070 T irqEnable
+02026ce0 00000044 T irqInit
+02026c50 00000090 T irqSet
+01007b38 00000080 T irqTable
+01007e64 T irq_nesting_level
+0202e1bc 00000018 T isnan
+0202e274 00000010 T isnanf
+0202e1bc 00000018 T isnanl
+0202fbd4 0000000a T iswspace
+0202fbe0 00000080 T iswspace_l
+02078954 00000004 d jitter.1
+02091f34 00000002 b keys
+0207bff8 00001000 b keys.10
+02021bd8 0000000c T keysDown
+02021bcc 0000000c T keysHeld
+02091f32 00000002 b keysdown
+02091f2e 00000002 b keysrepeat
+02091f30 00000002 b keysup
+02035204 00000100 r lamp_defs
+02082788 00000020 b lamp_fade
+0207df78 00000018 b last_camera.27
+02089dd8 00000004 b last_campaign_render
+0207df9c 00000004 b last_draw_limit.31
+0207df90 00000004 b last_generation.28
+0207e038 00000004 b last_pain.46
+02083190 000004e0 b last_pose
+02082cac 00000004 b last_serial
+0207df98 00000004 b last_vertex_limit.30
+020789d4 00000002 d latchedArm7Buttons
+02091f38 0000000c b latchedTouchPosition
+02035168 00000008 r levels.13
+02026c44 0000000c T libndsCrash
+0202ac38 00000074 T libnds_disk_initialize
+0202ae6c 00000048 T libnds_disk_ioctl
+0202acac 00000104 T libnds_disk_read
+0202abd4 00000064 T libnds_disk_status
+0202adb0 000000bc T libnds_disk_write
+02029e78 000000b0 T libnds_f_chdir
+02029e54 00000024 T libnds_f_chdrive
+02029e24 00000030 T libnds_f_close
+02029f28 00000354 T libnds_f_lseek
+020294ac 0000009c T libnds_f_mount
+02029548 000002b4 T libnds_f_open
+020297fc 00000286 T libnds_f_read
+02029d5c 000000c6 T libnds_f_sync
+02029a84 000002d8 T libnds_f_write
+02078a04 00000008 D libnds_ff_VolToPart
+020781cc 00000010 r libnds_ff_VolumeStr
+0202aeb4 0000001c T libnds_ff_get_fattime
+0202b0f8 00000010 T libnds_ff_mutex_create
+0202b108 00000002 T libnds_ff_mutex_delete
+0202b13c 0000001c T libnds_ff_mutex_give
+0202b10c 00000030 T libnds_ff_mutex_take
+0202b3f8 00000040 T libnds_ff_uni2oem
+0202b438 000000d0 T libnds_ff_wtoupper
+02092150 00000004 B libnds_stderr_write
+02092154 00000004 B libnds_stdout_write
+0208d024 000002d4 b lighting
+0207ad78 00000004 b loaded.1
+0207e00c 00000004 b loaded.35
+0207e010 00000004 b loaded.36
+0207dfa0 00000004 b loaded_cues.32
+02089cd0 000000fc b loaded_map
+02088708 00000024 b loaded_package
+0202d450 00000018 T localtime
+0202d468 000001f8 T localtime_r
+02093178 00000210 b locks
+020854d0 00000004 b lod_far
+020854d4 00000004 b lod_medium
+020854d8 00000004 b lod_near
+0207ad8c 00000004 b low_fps
+0202ab28 00000060 T lseek
+02078d10 00000004 b mag_art
+02082ca0 00000004 b mag_model
+020472fc 0000000a r mag_muzzle_indices
+02082c94 00000004 b mag_retry_tick
+02082c98 00000008 b mag_sounds
+0201391c 0000245e T main
+02092350 00000008 b main_args
+02092358 00000020 b main_thread_ctx
+02077c18 00000010 r male_mesh.3
+02077c08 00000010 r male_skin.2
+02023a1c 00000128 T mallinfo
+020228e8 00000ccc T malloc
+02092144 00000001 b malloc_global_mutex
+02018948 0000042a T map_file_discard_textures
+02018930 00000018 T map_file_load_resident
+02017ab4 00000c14 t map_file_parse_internal.part.0
+020186c8 00000268 T map_file_reload_resident
+020788e8 d masks
+02021d64 00000020 T memBufferIsInMainRam
+02020bb0 T memUncached
+0202b508 0000001c T memcmp
+02020cac T memcpy
+02020cc8 T memmove
+02009ae4 00000038 t memory_stats
+02020e64 T memset
+0207ad90 00000004 b min_free
+02087000 00000004 b mixed_floor_textures
+02091ee6 00000001 b mmActiveStatus
+02091ef4 00000004 B mmCallback
+020202c4 0000001c T mmEffect
+02020320 00000020 T mmEffectCancel
+020203e4 00000014 T mmEffectCancelAll
+02020340 00000034 T mmEffectEx
+020202f0 0000000e T mmEffectPanning
+02020300 00000020 T mmEffectRelease
+020202e0 00000010 T mmEffectVolume
+020789bc 00000004 d mmFifoChannel
+02020648 00000024 t mmFlushMemoryBank
+02020630 0000000c T mmGetModuleCount
+0202063c 0000000c T mmGetSampleCount
+02020410 00000088 T mmInit
+020204e4 0000014c T mmInitDefault
+02091ee4 00000002 b mmLayerMainPosition
+02020784 00000080 T mmLoad
+02020804 000000ac t mmLoadDataFromSoundBank
+0202066c 00000054 T mmLoadEffect
+02091f00 00000004 B mmMemoryBank
+02091efc 00000004 B mmModuleBank
+02091f08 00000004 B mmModuleCount
+02091eec 00000004 B mmModuleNameList
+02091ee9 00000001 B mmNameListsAllocated
+02020184 0000004c t mmReceiveMessageValue32
+0202039c 00000030 T mmReverbConfigure
+02020388 00000014 T mmReverbDisable
+02020374 00000014 T mmReverbEnable
+020203cc 0000000c T mmReverbStart
+020203d8 0000000c T mmReverbStop
+02091ef8 00000004 B mmSampleBank
+02091f04 00000004 B mmSampleCount
+02091ef0 00000004 B mmSampleNameList
+020202b8 0000000c T mmSelectMode
+02020228 0000001a T mmSendBank
+020202a0 00000018 T mmSetEffectsVolume
+02020290 00000010 T mmSetModuleVolume
+0202026c 00000024 T mmSetPositionEx
+020203f8 00000018 T mmSetupComms
+020208dc 0000002c T mmSoundBankInFiles
+02020244 0000001c T mmStart
+02020260 0000000c T mmStop
+02020498 0000004c t mmTryToInitializeDefault
+02020718 0000006c T mmUnload
+020206c0 00000058 T mmUnloadEffect
+02020158 0000002c t mmWaitForHandle
+02091ee8 00000001 b mm_initialized
+02091ee7 00000001 B mm_stream_arm9_flag
+02091f0c 00000004 B mmcbMemory
+02091f10 00000004 b mmsFile
+020208b0 0000002a t mmsHandleFileOp
+0208e9b0 00000018 b model_camera
+0200e358 00000078 t model_light.constprop.0
+02009478 000000a8 t model_outside
+0208e9cc 00000d00 b model_portal_clips
+0208e9c8 00000004 b model_scene
+0208e9a8 00000008 b model_visible_zones
+02077bf4 00000014 r modifiers.1
+02092df9 00000001 b mount_attempted.1
+0202841c 0000039c t mount_volume
+02018e94 00000120 t move_axis.part.0
+020280d0 00000042 t move_window
+020827d4 00000004 b mover_commands
+020827d8 00000200 b mover_cost
+020827c8 00000004 b mover_drawn
+0200ba64 000001a8 t mover_gather.constprop.0
+0208dcf8 00000004 b mover_lights
+020827c4 00000004 b mover_omitted
+020827d0 00000004 b mover_points
+0201f454 0000033e T mover_triangle_box
+010000a0 0000084c t mover_visibility
+0100243c 00000718 t movers_draw
+0201f89c 000000d8 T movers_init
+0201f82c 00000048 T movers_open
+0201f974 0000001c T movers_release
+0201fac0 00000698 T movers_tick
+0201f888 00000014 T movers_trace
+0201f874 00000014 T movers_trace_opaque
+0201f990 0000012e T movers_trigger
+02092130 00000014 b mparams
+0202f418 00000044 t mulShift32
+0202f13c 00000062 t mulShift64
+0202c8a0 00000202 t mulShiftAll64
+02089b70 00000010 b music_fade
+02089b80 00000004 b music_muted
+020196ec 00000086 t muzzle_offset
+0202a57c 00000098 T nandInit
+020936e8 00000048 T nand_GetDiskStatus
+02093594 00000036 T nand_GetSectors
+02093674 00000018 T nand_ReadSectorsCrypt
+0209363c 00000038 T nand_SetupCrypt
+02093604 00000038 T nand_Startup
+020936dc 0000000c T nand_WriteProtect
+0209368c 00000018 T nand_WriteSectorsCrypt
+02092dfa 00000001 b nand_mounted
+020936a8 00000004 t nandfs_ClearStatus
+020936a4 00000004 t nandfs_IsInserted
+020936ac 00000004 t nandfs_Shutdown
+020936b0 00000010 T nandfs_Startup
+020936c0 0000001c t nandfs_WriteSectors
+02023d00 00000084 t newRow
+02021408 000001f4 T nitroFSInit
+02021354 0000005c T nitroFSOpenById
+0202127c 00000040 T nitrofs_chdir
+020212bc 00000004 T nitrofs_chdrive
+02021344 0000000e T nitrofs_close
+02020fd8 0000009c t nitrofs_dir_state_init
+02021074 000000b0 t nitrofs_dir_state_next
+02021124 000000f0 t nitrofs_dir_step
+020215fc 00000014 T nitrofs_isdrive
+020789c0 00000010 d nitrofs_local
+020212f0 00000054 T nitrofs_lseek
+020213b0 00000058 T nitrofs_open
+02021214 00000068 T nitrofs_path_resolve
+020212c0 00000030 T nitrofs_read
+02020f84 00000054 t nitrofs_read_internal
+02020ee0 000000a4 t nitrofs_read_internal_cart
+0202a3c6 t not_in_irq
+02090ee4 00001000 b occlusion_checked
+0208fedc 00000004 b occlusion_faces
+0208fed8 00000004 b occlusion_flags
+0208fed0 00000004 b occlusion_plane_count
+0208fee0 00000004 b occlusion_planes
+0208fed4 00000004 b occlusion_triangle_count
+0208fee4 00001000 b occlusion_unsafe
+0207d04c 00000f02 b offsets.23
+0202a338 t oldStack
+0207e02c 00000004 b old_inside.43
+0207e028 00000004 b old_rgb.42
+02078ab0 00000034 b old_widths.6
+020090b0 00000010 t on_vblank
+0202a944 00000070 T open
+0200c5c0 000011ec t open_campaign_map
+010056b8 00000404 t open_volume
+020095a0 00000054 t open_weapon_stream
+02035148 00000020 r order.9
+02020924 t outer_loop
+02015d9c 0000008c T package_compact
+0206f154 00001396 r package_data
+02015fb8 00000320 T package_open
+0207e018 00000010 b palette.41
+02078d50 00000004 B palette_vram_bytes
+02078d78 00000800 b palettes
+0207ad7c 00000004 b panel
+02077514 00000300 r pc_small
+0207ad98 00000004 b peak_polygons
+0207ad94 00000004 b peak_vertices
+0202a7c8 00000028 t picolibc_stdin_fn_read_hook
+02045f6c 00001390 r pistol_stream
+02006494 0000003e t pixel.constprop.0
+02018fb4 00000070 T player_camera
+02019024 00000060 T player_reset
+02019084 00000668 T player_tick
+02009980 00000028 t player_voice
+01005abc 0000017c t portal_box.constprop.0
+02083670 000009c0 b pose_frames
+0207896c 00000004 d pose_weapon
+0207addc 00000004 b poses.7
+0200af98 00000104 t position_volume
+02021d3c 00000028 T powerOff
+02021d14 00000028 T powerOn
+02082ae0 00000004 b powerup_count
+02082adc 00000004 b powerup_polygons
+02082ad8 00000004 b powerup_vertices
+02009c0c 000001cc t powerups_visibility
+0200bc0c 00000180 t prepare_model_lights.part.0
+0207890c 00000014 d previous.0
+0207892c 00000024 d previous.3
+02078b00 00000010 b previous.8
+02078958 00000004 d previous_hint.15
+0207d038 00000004 b previous_message.17
+0207df50 00000004 b previous_submitted_world.24
+0207895c 00000004 d previous_text.16
+02078960 00000004 d previous_view.19
+0202bb04 00000020 T printf
+01000000 000000a0 t prioritize_world
+0200e15c 000001fc t probe_evaluate.constprop.0
+0200b3d0 00000694 t probe_gather.constprop.0
+0200b2f0 000000e0 t probe_triangle
+02086bf4 000001c0 b procedural_floor_ids
+02086db4 000001c0 b procedural_ids
+02086b7c 00000078 b procedural_slot
+0206f0c8 0000008c r procedural_textures
+02089bd4 00000004 b profile_physics
+02089bcc 00000004 b profile_submission
+02089bd0 00000004 b profile_visibility
+0200ad88 00000088 t projection.part.0
+0205a160 00000019 r prop_animation_slot
+0205a35c 000005a0 r prop_animations
+0205b34c 000000f0 r prop_clip_offsets
+02084b90 00000040 b prop_frame_ids
+02009efc 00000084 t prop_in_sight
+0205a17c 000001e0 r prop_instances
+02085564 000011d0 b prop_lights
+0205a8fc 00000a50 r prop_meshes
+020854c8 00000004 b prop_occlusion_culled
+02085170 00000004 b prop_occlusion_cursor
+020854bc 0000000c b prop_occlusion_eye
+02085174 0000003c b prop_occlusion_hidden
+020851ec 000002d0 b prop_occlusion_positions
+020851b0 0000003c b prop_occlusion_valid
+020854dc 00000004 b prop_omitted
+0206e298 000000cc r prop_p0
+0206e1f0 000000a8 r prop_p1
+0206de14 000001bc r prop_p11
+0206dd60 000000b4 r prop_p12
+0206dcb8 000000a8 r prop_p13
+0206dc64 00000054 r prop_p14
+0206db5c 00000108 r prop_p15
+0206d550 0000060c r prop_p16
+0206cefc 00000654 r prop_p17
+0206cddc 00000120 r prop_p18
+0206e1a0 0000004e r prop_p2
+0206ccbc 00000120 r prop_p20
+0206c83c 00000480 r prop_p22
+0206c420 0000041a r prop_p23
+0206bdcc 00000654 r prop_p24
+0206b778 00000654 r prop_p25
+0206b124 00000654 r prop_p26
+0206aad0 00000654 r prop_p27
+0206a47c 00000654 r prop_p28
+02069e28 00000654 r prop_p30
+020697d4 00000654 r prop_p31
+02066654 00003180 r prop_p32
+02066508 0000014a r prop_p33
+02065e58 000006ae r prop_p34
+02065e04 00000054 r prop_p35
+02065cfc 00000108 r prop_p36
+02065c30 000000cc r prop_p37
+02065580 000006ae r prop_p38
+02065478 00000108 r prop_p39
+020653ac 000000cc r prop_p42
+02065260 0000014a r prop_p44
+0206520c 00000054 r prop_p47
+02065188 00000084 r prop_p49
+0206e150 0000004e r prop_p5
+02064b34 00000654 r prop_p50
+020644e0 00000654 r prop_p51
+02063be0 00000900 r prop_p53
+020635d4 0000060c r prop_p54
+02062f80 00000654 r prop_p55
+0205ca40 00006540 r prop_p56
+0205c3ec 00000654 r prop_p57
+0205baec 00000900 r prop_p58
+0205b43c 000006ae r prop_p59
+0206e0b8 00000096 r prop_p6
+0206e020 00000096 r prop_p8
+0206dfd0 0000004e r prop_p9
+02056f60 00003200 r prop_palettes
+020854e0 00000004 b prop_points
+020854e4 00000004 b prop_polygons
+020854cc 00000004 b prop_portal_culled
+02086734 00000064 b prop_texture_ids
+02084cc0 000002d0 b prop_zone_position
+02084f90 000001e0 b prop_zones
+02084bd0 000000f0 b prop_zones_valid
+01002b54 00000bbc t props_draw
+01000a30 000011d0 t props_visibility
+0207df54 00000004 b protected_faces.25
+02030200 00000003 r pstr_an
+020301f8 00000008 r pstr_nfinity
+02091f28 00000004 B punixTime
+020287b8 0000014a t put_fat.part.0
+0202a7f0 00000084 t putc_buffered.isra.0
+0202bb24 00000044 T puts
+0202e654 0000002a t putval
+0207e060 00002000 b quad_block
+0208e9a4 00000004 b ram_free_bytes
+02077b2c 00000014 r rate.1
+0202a9b4 00000084 T read
+02023960 000000bc T realloc
+02019e1c 00000050 t receive_message.part.0.isra.0
+020789d6 00000002 d receivedArm7Buttons
+02091f44 0000000c b receivedTouchPosition
+02026c00 0000002c T reduceHeapSize
+0202a328 t reg12
+0202a32c t reg13
+0202a330 t reg14
+0202a334 t reg15
+02021d84 00000060 t releaseCrashHandler
+02021f58 00000010 T releaseExceptionHandler
+02009b54 000000b8 t release_automag
+02025394 00000078 t removePaletteFromTexture.part.0
+02028904 0000008a t remove_chain
+02082774 00000004 b render_epoch
+02089be0 000000a0 b renderer_probe
+020789d2 00000001 d repeat
+02009b1c 00000038 t reset_fps
+0207dfa4 00000068 b resident.34
+0200729c 00000060 t resource
+02079578 00001800 b resources
+01007d3c t restoreIrq
+0208e978 00000018 b retail_camera
+0207cff8 0000003c b retained.11
+02088740 00000004 b reverb_zone
+0202bb68 00000014 T rewind
+02086798 000002d0 b rigid_bounds
+02088760 00001000 b room_delay
+02089b84 00000034 b sample
+02026a90 00000040 T sbrk
+02021b00 000000cc T scanKeys
+0202e604 00000014 t scanf_getc
+0202e618 00000012 t scanf_ungetc
+02016318 000000e4 T scene_axes
+02016444 000007f0 T scene_box_occluded
+02016414 0000001c T scene_box_open
+02016e20 00000244 T scene_box_zones
+0200aa5c 000000cc t scene_fourth.constprop.0
+02089cc8 00000004 b scene_generation
+02017064 000001b8 T scene_model_visible
+01006904 000011d4 T scene_occluded
+02016430 00000014 T scene_occlusion_reset
+020163fc 00000018 T scene_open
+01005c38 00000764 t scene_portal_rects_seeded
+020162d8 00000040 T scene_reset
+02016de8 00000038 T scene_set_view_height
+02016c34 0000018c T scene_tick
+0100639c 00000568 T scene_trace
+02016dc0 00000028 T scene_vertical_tangent
+02093414 00000004 T sdmmc_ClearStatus
+0209355c 00000038 T sdmmc_GetDiskStatus
+020935cc 00000036 T sdmmc_GetSectors
+020934ac 00000040 T sdmmc_IsInserted
+0209347c 00000018 T sdmmc_ReadSectors
+02093418 00000004 T sdmmc_Shutdown
+020934ec 00000070 T sdmmc_Startup
+02093494 00000018 T sdmmc_WriteSectors
+0209341c 00000060 t sdmmc_fifo_sectors
+0202250c 00000020 t segment_holding.constprop.0
+02077ba4 00000014 r select_start
+02078d74 00000004 b selected_pool
+0201eaa0 0000012a t separated
+02026268 0000003c T setBrightness
+01007cfc T setCpuClock
+02026c2c 00000018 T setExceptionHandler
+02021c08 0000001c T setTransferInputData
+0200ab28 00000260 t set_fog
+02020a80 t setregions
+02078d68 0000000c b shared_bytes
+02078d5c 0000000c b shared_counts
+00000000 a shift
+00000000 a shift
+02077b90 00000014 r shoot_start
+020172cc 00000160 t shot
+02078950 00000004 d shown
+0207d040 00000004 b shown_generation.20
+02007a3c 00000094 t signed_field
+0207ad88 00000004 b sim10
+02021fb8 00000038 T sinLerp
+02021f68 00000050 T sinLutLookup
+0202e62a 0000002a t skip_spaces
+0202bc20 00000140 t skip_to_arg
+02030adc 00000018 r slots.4
+020351ec 00000018 r slots.40
+0207ade0 00001218 b slots.8
+0207e04c 00000004 b small_lights
+02082be0 00000020 b smoke_alt_ids
+0203737c 00000010 r smoke_alt_palette
+02082c00 00000024 b smoke_ids
+0203738c 00000010 r smoke_palette
+0209312c 00000004 B socket_fn_close
+02093130 00000004 B socket_fn_read
+02093134 00000004 B socket_fn_write
+01001c00 000002c0 t sort_world.constprop.0
+02080f60 00000800 b sorted_links
+02081768 00001000 b sorted_triangles
+02089768 00000040 b sound_age
+020897a8 00000040 b sound_cache
+02089760 00000004 b sound_cache_bytes
+0200a084 00000030 t sprite_file_init
+02009ff0 00000094 t sprite_file_init.part.0
+0200e8e8 00000198 t sprite_quad
+0202db78 00000164 T sqrt
+0202dcdc 000000b0 T sqrtf
+0202db78 00000164 T sqrtl
+0202e488 0000003c T sscanf
+0201ebcc 00000058 t start
+0200c564 0000005c t start_map_music
+02034b6c 00000220 r status_bars
+02078d18 00000004 b status_bg
+0203376c 00001400 r status_large
+0203154c 00000200 r status_palette
+02031b6c 00000800 r status_rack
+0203174c 0000015e r status_red
+02031a0c 0000015e r status_tiny
+0203236c 00001400 r status_warning
+020318ac 0000015e r status_white
+020930c0 00000031 b stderr_buf
+020930ba 00000002 b stderr_buf_len
+020784dc 00000004 R stdin
+02093128 00000004 B stdin_fn_read
+02093038 00000080 b stdin_read_buf
+020784e0 00000004 R stdout
+020930f4 00000031 b stdout_buf
+020930bc 00000002 b stdout_buf_len
+0207e030 00000004 b step_tick.44
+0202d354 0000002e T strcasecmp
+0202d382 0000001e T strchr
+02004b08 00000014 T strcmp
+02004b1c 00000010 T strcpy
+0202d3a0 00000020 T strdup
+0200c268 000002fc t strip_link.constprop.0
+02004b2c 0000000e T strlen
+0202d3c0 00000024 T strncmp
+0202d3e4 00000028 T strncpy
+0202d40c 00000016 T strnlen
+0202d422 0000002c T strstr
+0202e4c4 00000140 T strtoul
+02082778 00000004 b submitted_geometry
+02082770 00000004 b submitted_vertices
+01007bb8 00000084 T swiIntrWait
+01007c3c 0000000c T swiWaitForVBlank
+0200e56c 0000037c t switch_campaign_map
+02028048 00000088 t sync_fs
+02027f18 00000046 t sync_window.part.0
+020227e4 00000104 t sys_trim.constprop.0
+02026ad0 00000004 W systemErrorExit
+02021ce8 0000002c T systemMsgHandler
+02021c24 000000c4 T systemValueHandler
+02022030 000000ac T tanLerp
+02027d84 000000b8 t tchar2uni
+0200906c 00000044 t texture_banks_init
+02078d54 00000004 B texture_vram_bytes
+0200a400 000004ec t textures_init
+02086a6c 00000004 b textures_ready
+0202d660 00000028 T time
+020933e0 00000004 B timezone
+0208e998 00000004 b total_scene_omissions
+0208e9a0 00000004 b total_scene_polygons
+0208e99c 00000004 b total_scene_vertices
+02021be4 00000024 T touchRead
+02030b24 00000228 r touch_buttons
+02030b10 00000014 r touch_digits
+02030d4c 00000600 r touch_map
+0203134c 00000200 r touch_palette
+02009300 00000044 t tr_body
+020774d4 00000020 r tr_glass
+02070894 00000d80 r tr_glyphs
+02076ed4 00000600 r tr_map
+020774f4 00000020 r tr_metal
+02071674 00005860 r tr_pixels
+02089bbc 00000004 b tr_saved
+020090c0 00000240 t tr_text
+02071614 00000060 r tr_width
+0201ec24 000004c0 t trace_filtered
+0201f0e4 00000294 t transform
+02009dd8 00000124 t translator_draw
+020095f4 00000040 t translator_restore
+0201f378 000000dc t trigger_move
+0202254c 00000234 t try_realloc_chunk.constprop.0.isra.0
+02082cb0 000004e0 b tween_pose
+0202d808 00000370 T tzset
+020787b8 00000100 r uc437
+0202fc76 00000038 T ungetc
+0202fc76 00000038 T ungetc_unlocked
+02028114 00000008 t unlock_volume.part.0.isra.0
+0200676c 000001f4 T unreal_hud_init
+02006e34 00000164 T unreal_mag_hud
+02006f98 00000304 T unreal_status_draw
+02006e14 00000020 T unreal_status_vram
+02006960 00000494 T unreal_touch_draw
+02006df4 00000020 T unreal_touch_vram
+02086a68 00000004 b uploaded_texture_count
+0209314c 00000004 b usage_counter
+020350e0 00000010 r v.2
+02028270 00000060 t validate
+02089bd8 00000004 b vblank_counter
+020789b8 00000004 d vertical_slope
+0202bd60 00000b2c T vfprintf
+0202e704 00000a38 T vfscanf
+0207add8 00000004 b victim.6
+0208dcfc 0000004c b view_light
+0207ad84 00000004 b vis10
+0207df94 00000004 b visibility_valid.29
+020827cc 00000004 b visible_mover_count
+020829d8 00000100 b visible_movers
+02082ae4 00000020 b visible_powerups
+020854e8 00000004 b visible_prop_count
+020854ec 00000078 b visible_props
+02087658 00001000 b visible_triangles
+02089ca0 00000028 b vortex_fog
+0202c88c 00000014 T vprintf
+02024ed8 00000166 T vramBlock__allocateBlock
+02024a20 00000158 t vramBlock__deallocateBlock.part.0
+02025320 00000032 T vramBlock_allocateBlock
+020252b4 0000006a T vramBlock_allocateSpecial
+02025354 00000040 T vramBlock_deallocateBlock
+02025040 00000274 T vramBlock_examineSpecial
+02024e54 00000084 T vramBlock_init
+020262a4 000000e4 W vramDefault
+02024900 000000d0 t vramGetBank
+02078d24 00000004 B vram_address_errors
+02078d34 0000000c B vram_palette_live
+02078d20 00000004 B vram_palette_shared_bytes
+02078d1c 00000004 B vram_palette_shared_count
+02078d2c 00000004 B vram_palette_spills
+020073ac 00000010 T vram_pool_bind
+020076f8 0000026c T vram_pool_delete
+020074f0 00000208 T vram_pool_palette
+02007354 00000058 T vram_pool_reset_map
+020072fc 00000058 T vram_pool_select
+020073bc 00000134 T vram_pool_texture
+02078d28 00000004 B vram_registry_failures
+02078d40 00000010 B vram_texture_live
+02078d30 00000004 B vram_texture_spills
+0207add4 00000004 b was_paused.0
+02035170 00000040 r wave.14
+02047908 00000018 r weapon_0_muzzle
+02047308 00000200 r weapon_0_palette
+02047508 00000400 r weapon_0_pixels
+02047920 00001248 r weapon_0_positions
+02089dd0 00000004 b weapon_bob_x
+02089dcc 00000004 b weapon_bob_y
+0200f57c 000006ac t weapon_draw
+02009634 000000e0 t weapon_frame
+02078978 00000040 d weapon_meshes
+0208e994 00000004 b weapon_polygons
+02084030 00000008 b weapon_streams
+020097b0 000000a0 t weapon_texture
+02082ca4 00000008 b weapon_texture_ids
+02086ff0 00000010 b weapon_texture_sizes
+0208e990 00000004 b weapon_vertices
+02081760 00000004 b wide_links
+02081764 00000004 b world_links
+02082768 00000004 b world_omitted_triangles
+02086f74 00000078 b world_pan_materials
+02015d7c 00000020 T world_reset
+0207e03c 00000004 b world_saved
+0208276c 00000004 b world_source_triangles
+02087080 00000078 b world_texture_sizes
+020870f8 00000078 b world_texture_usage
+0202aa38 00000084 T write
+020930b8 00000001 b write_buf_out
+02093778 00000001 t write_protect
+0202a8f8 0000004c T write_stderr_libnds
+0202a874 00000084 T write_stdout_libnds
+0200bd8c 000004dc t zone_fog
+0200ae10 000000cc t zone_reverb

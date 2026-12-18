@@ -1,0 +1,165 @@
+--- a/source/scene.h
++++ b/source/scene.h
+@@ -5,6 +5,6 @@
+ #ifndef SCENE_DRAW_LIMIT
+-#define SCENE_DRAW_LIMIT 1851
++#define SCENE_DRAW_LIMIT 2003
+ #endif
+ #ifndef SCENE_VERTEX_LIMIT
+-#define SCENE_VERTEX_LIMIT 5553
++#define SCENE_VERTEX_LIMIT 6065
+ #endif
+--- a/source/main.c
++++ b/source/main.c
+@@ -601,3 +601,3 @@
+  * priority: a limb or the edge of a model can still be visible. */
+-static int character_in_sight(const ActorState *state,const ActorDef *actor) {
++static int prop_in_sight(const ActorState *state,const ActorDef *actor) {
+     SceneHit hit;
+@@ -612,3 +612,3 @@
+ }
+-static void props_visibility(unsigned budget,unsigned vertex_budget,uint64_t zones,unsigned borrow) {
++static void props_visibility(unsigned budget,unsigned vertex_budget,uint64_t zones,unsigned borrow,unsigned pickup_polys) {
+     static uint8_t retained[PROP_INSTANCE_COUNT];
+@@ -667,7 +667,17 @@
+         int body=campaign.role[instance->actor]==ROLE_BODY || actor->type==ACTOR_CHAIR;
+-        unsigned priority=3;
+-        if(depth>0 && (runner || (body && distance_sq<=(int64_t)close_range*close_range)) &&
+-           character_in_sight(s,actor)){
+-            int central=abs(side)<depth/3 && abs(vertical)<depth/3;
+-            priority=runner?0:(central?1:2);
++        unsigned role=campaign.role[instance->actor];
++        int pickup=(actor->type>=ACTOR_HEALTH && actor->type<=ACTOR_WEAPON_POWERUP) || role>=ROLE_FLARE;
++        int central=depth>0 && abs(side)<depth/3 && abs(vertical)<depth/3;
++        int in_range=distance_sq<=(int64_t)close_range*close_range;
++        /* A centered pickup already survived the whole-model visibility
++         * tests. Allow it to use spare model slots even when a door or rail
++         * obscures its origin. Confirmed sightlines take precedence. */
++        unsigned priority=central && pickup?4:5;
++        if(depth>0 && (runner || (pickup && central) || (in_range && (body || pickup || central || retained[i]))) &&
++           prop_in_sight(s,actor)){
++            if(runner)priority=0;
++            else if(central && pickup)priority=1;
++            else if(central)priority=2;
++            else if(body || pickup)priority=3;
++            else priority=4;
+         }
+@@ -691,4 +701,6 @@
+         unsigned level=prop_detail_level[instance];const PropLOD *g=&prop_lods[mesh_index][level];
+-        unsigned reserve=rank[instance]<3?borrow:0;
++        unsigned reserve=rank[instance]<5?borrow:0;
+         unsigned limit=budget+reserve,vlimit=vertex_budget+3*reserve;
++        limit=limit>pickup_polys?limit-pickup_polys:0;
++        vlimit=vlimit>3*pickup_polys?vlimit-3*pickup_polys:0;
+         while(RENDER_MODEL_LOD && !prop_full_detail[mesh_index] && level<2 && (prop_polygons+g->polygons>limit || (prop_polygons+g->polygons)*3>vlimit))g=&prop_lods[mesh_index][++level];
+@@ -1437,3 +1449,3 @@
+         unsigned count=loaded_map.movers[visible_movers[j]].count;
+-        if(mover_drawn+count>600){mover_omitted+=count;continue;}
++        if(mover_drawn+count>690){mover_omitted+=count;continue;}
+         mover_drawn+=count;visible_movers[kept++]=visible_movers[j];
+@@ -1444,4 +1456,18 @@
+ #endif
+-    visible_mover_count=kept;bsp_scene.draw_limit=SCENE_DRAW_LIMIT-weapon_polygons-mover_drawn;
+-    bsp_scene.draw_vertex_limit=SCENE_VERTEX_LIMIT-weapon_polygons*3-mover_drawn*3;
++    visible_mover_count=kept;
++    /* The effect pass always reserves muzzle/reticle space. Give its unused
++     * slots back to world and models on quiet frames. No simulation tick
++     * occurs between this reservation and the effect/debris draw. */
++    int fx_active=combat.impact_life || combat.beam_life;
++    for(unsigned i=0;i<32 && !fx_active;i++)fx_active=campaign.effects[i].life!=0;
++    for(unsigned i=0;i<12 && !fx_active;i++)fx_active=campaign.projectiles[i].life!=0;
++    unsigned debris=0;
++#ifdef HAVE_DEBRIS
++    /* NyLeve can also render placed inventory through the debris pass. */
++    if(current_map)debris=DEBRIS_DRAW_LIMIT;
++    for(unsigned i=0;i<32 && !debris;i++)if(campaign.debris[i].life)debris=DEBRIS_DRAW_LIMIT;
++#endif
++    unsigned triangles=debris+weapon_polygons+mover_drawn;
++    bsp_scene.draw_limit=SCENE_DRAW_LIMIT-triangles-(fx_active?56:4);
++    bsp_scene.draw_vertex_limit=SCENE_VERTEX_LIMIT-triangles*3-(fx_active?224:14);
+ 
+@@ -1543,3 +1569,3 @@
+ #ifdef HAVE_CAMPAIGN
+-    static unsigned last_generation,last_draw_limit;
++    static unsigned last_generation,last_draw_limit,last_vertex_limit;
+ #ifdef RENDER_BENCHMARK
+@@ -1548,3 +1574,5 @@
+     mover_visibility();
+-    if(last_draw_limit!=bsp_scene.draw_limit){visibility_valid=0;last_draw_limit=bsp_scene.draw_limit;}
++    if(last_draw_limit!=bsp_scene.draw_limit || last_vertex_limit!=bsp_scene.draw_vertex_limit){
++        visibility_valid=0;last_draw_limit=bsp_scene.draw_limit;last_vertex_limit=bsp_scene.draw_vertex_limit;
++    }
+     if (last_generation!=scene_generation) { visibility_valid=0;last_generation=scene_generation; }
+@@ -1563,11 +1591,14 @@
+     unsigned prop_budget=bsp_scene.draw_limit-stats.drawn,prop_vertices=bsp_scene.draw_vertex_limit-stats.vertices;
++    unsigned borrow=stats.drawn>500?stats.drawn-500:0;
++    if(borrow>782)borrow=782;
++    unsigned pickup_polys=0;
+ #ifdef HAVE_DISPERSION_ASSETS
+-    powerups_visibility(prop_budget,prop_vertices);prop_budget-=powerup_polygons;prop_vertices-=powerup_vertices;
++    powerups_visibility(prop_budget+borrow,prop_vertices+3*borrow);
++    pickup_polys=powerup_polygons;
+ #endif
+-    unsigned borrow=stats.drawn>500?stats.drawn-500:0;
+-    if(borrow>680)borrow=680; /* One original Skaarj mesh is 676 polygons. */
+-    props_visibility(prop_budget,prop_vertices,stats.zones,borrow);
+-    /* Only give up world submissions if the close actor actually needs them.
+-     * Keep the BVH's near-first ordering and its original portal information. */
+-    while(stats.drawn && (prop_budget<prop_polygons || prop_vertices<prop_polygons*3)){
++    props_visibility(prop_budget,prop_vertices,stats.zones,borrow,pickup_polys);
++    unsigned models=prop_polygons+pickup_polys;
++    /* Trim only the far end of the selected world list when a visible model
++     * actually needs its reserved space. */
++    while(stats.drawn && (prop_budget<models || prop_vertices<models*3)){
+         unsigned id=visible_triangles[--stats.drawn];
+@@ -1859,2 +1890,3 @@
+     if (!(loaded_map.allocation ? map_file_reload_resident(&loaded_map,path) : map_file_load_resident(&loaded_map,path))) return 0;
++    loaded_map.scene.far_clip+=(loaded_map.scene.far_clip*15+50)/100;
+     bsp_scene=loaded_map.scene;scene_occlusion_reset();
+@@ -1974,2 +2006,3 @@
+     if(hud_ready){
++        console_open=1;diagnostic_page=1; /* Boot to CPU, memory and geometry diagnostics. */
+         /* GFX_VIEWPORT uses bottom-origin Y. BG tile maps use top-origin Y. */
+--- a/tests/scene_test.c
++++ b/tests/scene_test.c
+@@ -58,11 +58,12 @@
+     assert(scene_visible(&s,&c,selected).drawn==0);
+-    short (*crowded)[9]=calloc(1900,sizeof(*crowded));
++    enum { crowded_count=SCENE_DRAW_LIMIT+49 };
++    short (*crowded)[9]=calloc(crowded_count,sizeof(*crowded));
+     assert(crowded);
+-    for (int i=0;i<1900;i++) memcpy(crowded[i],triangles[0],sizeof(crowded[i]));
++    for (int i=0;i<crowded_count;i++) memcpy(crowded[i],triangles[0],sizeof(crowded[i]));
+     SceneTree crowded_tree=tree;
+-    crowded_tree.count=1900;
++    crowded_tree.count=crowded_count;
+     s.triangles=(const short (*)[9])crowded;
+-    s.triangle_count=1900; s.tree=&crowded_tree; s.far_clip=2000;
++    s.triangle_count=crowded_count; s.tree=&crowded_tree; s.far_clip=2000;
+     stats=scene_visible(&s,&c,selected);
+-    assert(stats.drawn==SCENE_DRAW_LIMIT && stats.omitted==1900-SCENE_DRAW_LIMIT);
++    assert(stats.drawn==SCENE_DRAW_LIMIT && stats.omitted==crowded_count-SCENE_DRAW_LIMIT);
+     for (unsigned i=0;i<stats.drawn;i++) assert(selected[i]==i);
+--- a/tests/asset_budget.c
++++ b/tests/asset_budget.c
+@@ -194,5 +194,5 @@
+     assert(texture_bytes<=TEXTURE_VRAM_CAPACITY && palette_bytes<=PALETTE_VRAM_CAPACITY);
+-    /* Equipped viewmodel cost is subtracted before world/prop selection. */
+-    assert(SCENE_DRAW_LIMIT+96+56<2048);
+-    assert(SCENE_VERTEX_LIMIT+96*3+224<6144);
++    /* Scene capacity includes the weapon, effects and debris reservations. */
++    assert(SCENE_DRAW_LIMIT<2048);
++    assert(SCENE_VERTEX_LIMIT<6144);
+     for (unsigned i=0;i<bsp_scene.triangle_count;i++) {
+@@ -212,3 +212,3 @@
+     printf("PASS asset budgets: texture upper bound %u/%u, palette %u/%u, max input polygons %u, vertices %u\n",
+-           texture_bytes,TEXTURE_VRAM_CAPACITY,palette_bytes,PALETTE_VRAM_CAPACITY,SCENE_DRAW_LIMIT+96+56,SCENE_VERTEX_LIMIT+96*3+224);
++           texture_bytes,TEXTURE_VRAM_CAPACITY,palette_bytes,PALETTE_VRAM_CAPACITY,SCENE_DRAW_LIMIT,SCENE_VERTEX_LIMIT);
+ }
+--- a/tools/analyze_render_matrix.py
++++ b/tools/analyze_render_matrix.py
+@@ -35,3 +35,3 @@
+     m=r['metrics'];summary=dict(variant=name,pose=r['pose']['name'],range_unreal=far,fps=r['fps'],fps_min_repeat=min(r['repetition_fps']),fps_max_repeat=max(r['repetition_fps']),ram_used_bytes=m['ram_used_bytes']['median'],ram_free_min_bytes=m['ram_free_bytes']['min'],texture_vram_bytes=m['texture_vram_bytes']['median'],palette_vram_bytes=m['palette_vram_bytes']['median'],world_coverage_percent=100*len(eligible)/len(ref) if ref else 100,reference_world_primitives=len(ref),eligible_admitted=len(eligible),eligible_omitted=len(ref-eligible),farthest_eligible_depth_unreal=deepest,submitted_polygons=m['submitted_polygons']['median'],submitted_vertices=m['submitted_vertices']['median'],model_polygons=m['prop_polygons']['median'],model_instances=m['prop_instances']['median'],model_polygons_saved=m['lod_saved']['median'],visibility_ms=m['visibility_ticks']['median']*1024/33513982*1000,submission_ms=m['submission_ticks']['median']*1024/33513982*1000,gpu_overflow=m['gpu_overflow']['max'],reference_boundary_extras=len(submitted-ref) if name in ['culling','both'] else None)
+-    assert m['submitted_vertices']['max']<=5553 and m['submitted_polygons']['max']<=1851
++    assert m['submitted_vertices']['max']<=6065 and m['submitted_polygons']['max']<=2003
+     assert not summary['gpu_overflow']

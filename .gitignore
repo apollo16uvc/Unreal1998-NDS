@@ -1,0 +1,7 @@
+/build/
+/local/
+/tooling/
+__pycache__/
+*.pyc
+*.dsv
+*.nds

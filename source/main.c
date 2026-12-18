@@ -1,0 +1,3306 @@
+#include <nds.h>
+#include <math.h>
+#include <stdio.h>
+#include <malloc.h>
+#include <string.h>
+#include <strings.h>
+#include "world.h"
+#include "package.h"
+#include "scene.h"
+#include "combat.h"
+#include "dispersion.h"
+#include "asset_config.h"
+#include "render_options.h"
+#include "diagnostics.h"
+#include "vram_pool.h"
+#define RENDER_HOT ITCM_CODE __attribute__((target("arm"),noinline))
+#define glBindTexture vram_pool_bind
+#define glDeleteTextures vram_pool_delete
+static void texture_banks_init(void) {
+    vramSetBankA(VRAM_A_TEXTURE_SLOT0);
+    vramSetBankB(VRAM_B_TEXTURE_SLOT1);
+    vramSetBankC(VRAM_C_TEXTURE_SLOT2);
+    vramSetBankD(VRAM_D_TEXTURE_SLOT3);
+    vramSetBankE(VRAM_E_TEX_PALETTE);
+    vramSetBankF(VRAM_F_TEX_PALETTE_SLOT4);
+#ifdef HAVE_UNREAL_HUD
+    vramSetBankG(VRAM_G_MAIN_BG);
+#else
+    vramSetBankG(VRAM_G_TEX_PALETTE_SLOT5);
+#endif
+}
+/* Resident allocation payloads. Shared palette assignments do not allocate. */
+static unsigned map_texture_bytes,map_palette_bytes;
+static unsigned ram_used_bytes,ram_free_bytes;
+/* Kept for read-only emulator telemetry, distinct from sampled GPU counters. */
+static volatile unsigned total_scene_polygons,total_scene_vertices,total_scene_omissions;
+static unsigned weapon_polygons,weapon_vertices;
+
+static int __attribute__((unused)) tracked_texture(GL_TEXTURE_TYPE_ENUM format,int width,int height,int params,const void *pixels,const void *palette) {
+    return vram_pool_texture(format,width,height,params,pixels,palette);
+}
+static int __attribute__((unused)) tracked_palette(int colors,const void *palette) {
+    return vram_pool_palette(colors,palette);
+}
+static void __attribute__((unused)) memory_stats(void) {
+    struct mallinfo info=mallinfo();
+    uintptr_t end=(uintptr_t)getHeapEnd(),limit=(uintptr_t)getHeapLimit();
+    unsigned unclaimed=limit>end ? (unsigned)(limit-end) : 0;
+    ram_free_bytes=unclaimed+(unsigned)info.fordblks;
+    const unsigned total=4*1024*1024;
+    if(ram_free_bytes>total)ram_free_bytes=total;
+    ram_used_bytes=total-ram_free_bytes;
+}
+#ifdef HAVE_BSP
+static SceneCamera retail_camera;
+#endif
+#ifdef HAVE_CAMPAIGN
+#include <filesystem.h>
+#include "map_file.h"
+#include "visibility_grid.h"
+#include "vortex_fog.h"
+static VisibilityGrid grid;
+#include "campaign.h"
+#include "object_lighting.h"
+static FlashLighting flashes;
+static ModelProbe view_light;
+static MoverProbe *mover_lights;
+#ifdef HAVE_DEBRIS
+static GibProbe gib_lights[32];
+#endif
+static WorldLighting lighting;
+#ifdef HAVE_UNREAL_HUD
+#include "unreal_hud.h"
+static int hud_ready,console_open;
+#endif
+static Player campaign_player;
+static Campaign campaign;
+static unsigned last_campaign_render;
+static unsigned bob_phase;
+static int weapon_bob_x,weapon_bob_y;
+static void tick_weapon_bob(void) {
+    const Player *p=&campaign_player;
+    if(retail_camera.paused || !p->scale)return;
+    if(!p->grounded || p->health<=0){weapon_bob_x=weapon_bob_x*7/8;weapon_bob_y=weapon_bob_y*7/8;return;}
+    int vx=p->velocity[0]*60/p->scale,vz=p->velocity[2]*60/p->scale;
+    unsigned speed=(vx || vz)?sqrt32(vx*vx+vz*vz):0;
+    if(speed>400)speed=400;
+    /* PlayerWalking advances BobTime at 0.2 while stationary, rising to 1
+     * at GroundSpeed. Scale displacement for the DS viewmodel projection. */
+    bob_phase+=(speed<10 ? 104 : 156+365*speed/400);
+    weapon_bob_x=sinLerp(bob_phase)*(int)speed/2400;
+    weapon_bob_y=sinLerp(bob_phase*2)*(speed<10?30:(int)speed)/1200;
+}
+static MapFile loaded_map;
+static int current_map;
+static unsigned scene_generation;
+static VortexFog vortex_fog;
+static unsigned fog_zone,fog_density;
+static DuctColor duct_color;
+static unsigned inside_shaft,duct_entry;
+static void set_fog(unsigned mode,unsigned density) {
+    static unsigned old_inside,old_rgb;
+    unsigned rgb=RGB15(duct_color.r,duct_color.g,duct_color.b);
+    int ramp_changed=fog_zone!=mode || fog_density!=density || old_inside!=inside_shaft;
+    if(old_inside!=inside_shaft)glClearFogEnable(inside_shaft);
+    old_inside=inside_shaft;
+    if(!ramp_changed && old_rgb==rgb)return;
+    old_rgb=rgb;
+    fog_zone=mode;fog_density=density;
+    if(!mode){glDisable(GL_FOG);return;}
+    if(mode==FOG_SHAFT)glFogColor(duct_color.r,duct_color.g,duct_color.b,31);
+    else glFogColor(17,13,10,31);
+    if(!ramp_changed)return;
+    /* Expand the ramp towards the eye inside the shaft only. Preserve
+     * the far-only view through its entrances and the corridor ramp. */
+    glFogShift(inside_shaft?3:5);
+    glFogOffset(inside_shaft?28672:31744);
+    for(unsigned i=0;i<32;i++){
+        unsigned far=i>18?i-18:0;
+        unsigned near_step=i>11?i-11:0;
+        glFogDensity(i,inside_shaft?density*near_step*near_step/400:
+                     mode==FOG_SHAFT?density*far*far/169:density*i*i/961);
+    }
+    glEnable(GL_FOG);
+}
+static void zone_fog(uint64_t visible) {
+    inside_shaft=0;
+    if(current_map){set_fog(FOG_CLEAR,0);return;}
+    const int32_t *p=retail_camera.position;
+    unsigned zone=campaign_zone(&loaded_map.scene,p);
+    unsigned brown=corridor_density(&vortex_fog,zone,p);
+    if(brown)set_fog(FOG_BROWN,brown);
+    else if(shaft_in_view(&vortex_fog,zone,visible)){
+        int32_t f[3],r[3],u[3];
+        scene_axes(&retail_camera,f,r,u);
+        inside_shaft=zone==VORTEX_SHAFT;
+        duct_color=duct_volume(campaign.ticks,p,f);
+        /* Walk from the neutral access tunnel into the first volume.
+         * Fade across the 1530 units between the portal and Light96. */
+        int distance=-p[0]-2872;
+        duct_entry=!inside_shaft?16:p[2]>0 || distance<=0?0:distance>=1530?16:(unsigned)distance/96;
+        if(inside_shaft)duct_color=duct_near(duct_color,campaign.ticks,p,16-duct_entry);
+        set_fog(FOG_SHAFT,108-((108-SHAFT_DENSITY)*duct_entry+8)/16);
+    }
+    else set_fog(FOG_CLEAR,0);
+}
+static inline unsigned object_fog(const int32_t p[3]) {
+    if(fog_zone==FOG_SHAFT)
+        return campaign_zone(&loaded_map.scene,p)==VORTEX_SHAFT?POLY_FOG:0;
+    return fog_zone==FOG_BROWN?POLY_FOG:0;
+}
+/* Frontend-only paused renderer probe. Separate cache lines prevent ARM9
+ * write-back cache from hiding camera requests or exposing partial counters. */
+static volatile struct {int request[8];unsigned result[
+#ifdef RENDER_BENCHMARK
+64
+#else
+32
+#endif
+];} renderer_probe __attribute__((aligned(32)));
+static void projection(int retail);
+#endif
+static volatile unsigned vblank_counter;
+#ifdef HAVE_CAMPAIGN
+/* Free-running ARM9 timer ticks (33.5 MHz / 1024), for emulator profiling. */
+static volatile unsigned profile_physics,profile_visibility,profile_submission;
+static unsigned timer_elapsed(unsigned start) { return ((unsigned)TIMER_DATA(0)-start)&65535; }
+#endif
+static void on_vblank(void) { vblank_counter++; }
+static unsigned fps_start,fps_frames,fps;
+#ifdef HAVE_CAMPAIGN
+#include "translator.h"
+static PrintConsole *bottom;
+static DiagnosticSample sample;
+#endif
+static void reset_fps(void) {
+    fps_start=vblank_counter; fps_frames=0; fps=0;
+#ifdef HAVE_CAMPAIGN
+    sample=(DiagnosticSample){0};
+    diagnostics_reset();
+#endif
+}
+#ifdef HAVE_AUDIO
+#include <maxmod9.h>
+#include "soundbank.h"
+#ifndef HAVE_CAMPAIGN
+#include "soundbank_bin.h"
+#endif
+#include "music_fade.h"
+static int music_muted;
+static MusicFade music_fade;
+
+static void apply_music(int section,int paused) {
+    static int applied=-1;
+    int volume=music_muted || paused ? 0 : (int)music_fade.level;
+    if(section==MUSIC_SILENCE)mmStop();
+    else if(section!=MUSIC_WAIT) {
+        /* Maxmod's seek alone leaves the old section's sustained notes alive.
+         * Restart the resident module to clear them without touching effects. */
+#ifdef HAVE_CAMPAIGN
+        mmStart(current_map ? MOD_DUSK : MOD_VORTEX,MM_PLAY_LOOP);
+#else
+        mmStart(MOD_VORTEX,MM_PLAY_LOOP);
+#endif
+        if(section)mmSetPosition((unsigned)section);
+    }
+    if(volume!=applied || section!=MUSIC_WAIT) {
+        mmSetModuleVolume((mm_word)volume);
+        applied=volume;
+    }
+}
+
+static void start_map_music(void) {
+    music_reset(&music_fade,vblank_counter);
+    apply_music(0,0);
+}
+
+static void sync_music_volume(int paused) {
+    static int was_paused;
+    if(paused && !was_paused)mmEffectCancelAll();
+    int section=music_advance(&music_fade,vblank_counter,paused || was_paused);
+    was_paused=paused;
+    apply_music(section,paused);
+}
+#ifdef HAVE_ACTOR_AUDIO
+#include "sfx8/actor_sound_ids.h"
+#include "ambient.h"
+typedef struct {unsigned sample,until,actor;mm_sfxhand handle;int loop;} ActorVoice;
+static ActorVoice actor_voices[24];
+static unsigned ambient_last_audible[24],audio_ambient_handoffs;
+static unsigned audio_pinned_sample;
+enum { AUDIO_CACHE_TARGET=768*1024 };
+static unsigned audio_requests,audio_started,audio_cache_rejects,audio_ambient_rejects,audio_handle_rejects,audio_ambient_evictions;
+typedef struct {unsigned actor,sample,due,expires;} PendingAudio;
+static PendingAudio audio_pending[16];
+static unsigned audio_pending_count,audio_expired,audio_retries,audio_focus_until,audio_inaudible;
+static unsigned audio_landings,audio_pain,audio_deaths,audio_ambient_active;
+static unsigned sound_cache[16],sound_age[16],audio_clock,sound_cache_bytes;
+static int position_volume(const int32_t point[3],int radius,int volume,int *pan) {
+    int64_t d=0;int32_t difference[3],f[3],r[3],u[3];
+    for(int j=0;j<3;j++){difference[j]=point[j]-retail_camera.position[j];d+=(int64_t)difference[j]*difference[j];}
+    if (radius<=0) return 0;
+    if(d>=(int64_t)radius*radius)return 0;
+    int distance=(int)sqrt64((uint64_t)d);scene_axes(&retail_camera,f,r,u);
+    int side=0;for(int j=0;j<3;j++)side+=r[j]*difference[j]/4096;
+    *pan=128+(distance ? side*96/distance : 0);if(*pan<0)*pan=0;if(*pan>255)*pan=255;
+    return volume*(radius-distance)/radius;
+}
+static int actor_volume(unsigned actor,int *pan,int ambient) {
+    const ActorDef *a=&loaded_map.actors[actor];
+    int dynamic=a->type==ACTOR_DYNAMIC_SOUND;
+    int radius=ambient || dynamic?a->data[15]:(int)((int64_t)loaded_map.unit_scale_q16*1600/65536);
+    int volume=ambient?a->data[13]:dynamic?a->data[13]*2:255;
+    if(ambient && !current_map){
+        /* Retail export IDs distinguish the three alarms from the fans
+         * and the three individually pitched duct emitters. */
+        switch(a->export_index){
+        case 6:case 29:case 39:volume=volume*3/8;radius=radius*3/4;break;
+        case 4883:case 4884:case 6646:volume=volume*3/5;break;
+        case 5296:case 5402:volume=volume*5/4;break;
+        }
+    }
+    return position_volume(campaign.states[actor].position,radius,volume>255?255:volume,pan);
+}
+/* DS capture feeds hardware channels 1 and 3. Mode C streams use 6 and
+ * 7. Buffers live in cache-line isolated main RAM, never ARM9 DTCM.
+ * Downmix the authored six taps to two early reflections per zone. */
+static uint32_t room_delay[2][512] __attribute__((aligned(32)));
+static unsigned reverb_zone;
+static void zone_reverb(unsigned zone){
+    if(zone!=8 && zone!=13)zone=0;
+    if(reverb_zone==zone)return;
+    if(reverb_zone){mmReverbStop(MMRC_BOTH);mmReverbDisable();}
+    reverb_zone=zone;
+    if(!zone)return;
+    memset(room_delay,0,sizeof(room_delay));
+    DC_FlushRange(room_delay,sizeof(room_delay));
+    mmReverbEnable();
+    mm_reverb_cfg cfg={0};
+    cfg.flags=MMRF_MEMORY|MMRF_DELAY|MMRF_FEEDBACK|MMRF_PANNING|MMRF_DRYLEFT|
+              MMRF_DRYRIGHT|MMRF_RATE|MMRF_16BITLEFT|MMRF_16BITRIGHT|MMRF_INVERSEPAN|MMRF_BOTH;
+    cfg.memory=room_delay[0];
+    cfg.delay=mmReverbBufferSize(16,8192,zone==13?50:80);
+    cfg.feedback=zone==13?320:224;
+    cfg.panning=12;cfg.rate=16777216/8192;
+    mmReverbConfigure(&cfg);
+    cfg.flags=MMRF_MEMORY|MMRF_DELAY|MMRF_RIGHT;
+    cfg.memory=room_delay[1];cfg.delay=mmReverbBufferSize(16,8192,zone==13?75:120);
+    mmReverbConfigure(&cfg);mmReverbStart(MMRC_BOTH);
+}
+static mm_sfxhand flare_burn_handle;
+static unsigned flare_burn_end;
+static void campaign_audio_reset(void) {
+    zone_reverb(0);
+    if(flare_burn_handle)mmEffectCancel(flare_burn_handle);
+    flare_burn_handle=0;flare_burn_end=0;
+    for(unsigned i=0;i<24;i++)if(actor_voices[i].handle)mmEffectCancel(actor_voices[i].handle);
+    memset(actor_voices,0,sizeof(actor_voices));audio_pending_count=0;audio_focus_until=0;
+    for(unsigned i=0;i<16;i++)if(sound_cache[i])mmUnloadEffect(actor_sound_ids[sound_cache[i]-1]);
+    memset(sound_cache,0,sizeof(sound_cache));sound_cache_bytes=0;audio_pinned_sample=0;
+}
+static unsigned audio_load_errors;
+static int audio_evict_idle(void){
+    int oldest=-1;
+    for(unsigned i=0;i<16;i++)if(sound_cache[i] && sound_cache[i]!=audio_pinned_sample){
+        int busy=0;for(unsigned j=0;j<24;j++)if(actor_voices[j].handle && actor_voices[j].sample==sound_cache[i])busy=1;
+        if(!busy && (oldest<0 || sound_age[i]<sound_age[oldest]))oldest=(int)i;
+    }
+    if(oldest<0)return 0;
+    sound_cache_bytes-=actor_sound_bytes[sound_cache[oldest]-1];mmUnloadEffect(actor_sound_ids[sound_cache[oldest]-1]);sound_cache[oldest]=0;return 1;
+}
+static int cache_sound(unsigned sample) {
+    for(unsigned i=0;i<16;i++)if(sound_cache[i]==sample){sound_age[i]=++audio_clock;return 1;}
+    /* Converted WAV bytes conservatively bound the resident Maxmod samples.
+     * Long voices can coexist with nearby ambience without growing unbounded. */
+    const unsigned needed=actor_sound_bytes[sample-1];
+    if(needed>AUDIO_CACHE_TARGET)return 0;
+    int slot=-1;
+    for(;;) {
+        slot=-1;
+        for(unsigned i=0;i<16;i++)if(!sound_cache[i]){slot=(int)i;break;}
+        memory_stats();
+        int room=slot>=0 && ram_free_bytes>=needed+160*1024;
+        if(room && sound_cache_bytes+needed<=AUDIO_CACHE_TARGET)break;
+        if(audio_evict_idle())continue;
+        /* An opening burst may temporarily share RAM with the reserved
+         * script sample. Never sacrifice active voices just to hit target. */
+        if(room && audio_pinned_sample &&
+           sound_cache_bytes+needed<=AUDIO_CACHE_TARGET+actor_sound_bytes[audio_pinned_sample-1])break;
+        return 0;
+    }
+    memory_stats();if(ram_free_bytes<needed+160*1024)return 0;
+    while(mmLoadEffect(actor_sound_ids[sample-1])){audio_load_errors++;if(!audio_evict_idle())return 0;}
+    memory_stats();if(ram_free_bytes<128*1024){mmUnloadEffect(actor_sound_ids[sample-1]);return 0;}
+    sound_cache[slot]=sample;sound_age[slot]=++audio_clock;sound_cache_bytes+=needed;return 1;
+}
+/* Load at most one large special event before the allocator is split by
+ * short-lived samples. Reuse its ordinary cache entry until map unload. */
+static void audio_prepare_map(void) {
+    /* Half-rate PCM8 reduces the long 16-bit announcement to one quarter. */
+    unsigned candidate=0,largest=64*1024;
+    for(unsigned i=0;i<loaded_map.actor_count;i++){
+        const ActorDef *a=&loaded_map.actors[i];
+        if(a->type!=ACTOR_SPECIAL_EVENT || (a->data[2]!=3 && a->data[2]!=4) || a->data[5])continue;
+        unsigned sample=(unsigned)a->data[3];
+        if(!sample || sample>ACTOR_SOUND_COUNT)continue;
+        unsigned size=actor_sound_bytes[sample-1];
+        if(size>largest && size<=384*1024){largest=size;candidate=sample;}
+    }
+    memory_stats();
+    if(candidate && ram_free_bytes>=largest+768*1024 && cache_sound(candidate))
+        audio_pinned_sample=candidate;
+}
+static unsigned audio_coalesced,audio_voice_preemptions;
+static unsigned actor_audio_priority(unsigned actor){unsigned type=loaded_map.actors[actor].type;return type==ACTOR_SPECIAL_EVENT?3:type==ACTOR_DYNAMIC_SOUND?1:2;}
+static int audio_preempt(unsigned actor,int volume) {
+    int victim=-1,quiet=256;unsigned best=4,wanted=actor_audio_priority(actor);
+    for(unsigned i=0;i<24;i++)if(actor_voices[i].handle){
+        ActorVoice *v=&actor_voices[i];unsigned priority=v->loop?0:actor_audio_priority(v->actor);int pan,level=actor_volume(v->actor,&pan,v->loop);
+        if(priority>wanted || (priority==wanted && wanted<3 && level>=volume))continue;
+        if(priority<best || (priority==best && level<quiet)){best=priority;quiet=level;victim=(int)i;}
+    }
+    if(victim<0)return 0;
+    mmEffectCancel(actor_voices[victim].handle);actor_voices[victim].handle=0;audio_voice_preemptions++;return 1;
+}
+static int actor_sound_play(unsigned actor,unsigned sample,int loop) {
+    if(!sample || sample>ACTOR_SOUND_COUNT)return 1;
+    int pan=128,volume=actor_volume(actor,&pan,loop);if(volume<1){if(!loop)audio_inaudible++;return 1;}
+    if(!loop)for(unsigned i=0;i<24;i++){
+        ActorVoice *v=&actor_voices[i];
+        if(v->handle && !v->loop && v->sample==sample && campaign.ticks+actor_sound_ticks[sample-1]<=v->until && campaign.ticks+actor_sound_ticks[sample-1]+6>=v->until){
+            int old_pan;if(volume>actor_volume(v->actor,&old_pan,0)){v->actor=actor;mmEffectVolume(v->handle,(unsigned)volume);mmEffectPanning(v->handle,(unsigned)pan);}
+            audio_started++;audio_coalesced++;return 1; /* Same wave requested within six ticks. */
+        }
+    }
+    if(!loop && (loaded_map.actors[actor].type==ACTOR_SPECIAL_EVENT || loaded_map.actors[actor].type==ACTOR_DYNAMIC_SOUND))
+        for(unsigned i=0;i<24;i++)if(actor_voices[i].handle && !actor_voices[i].loop && actor_voices[i].actor==actor){mmEffectCancel(actor_voices[i].handle);actor_voices[i].handle=0;}
+    int slot=-1;
+    for(unsigned i=0;i<24;i++) {
+        if(loop && actor_voices[i].handle && actor_voices[i].actor==actor && actor_voices[i].sample==sample && actor_voices[i].loop)return 1;
+        if(!actor_voices[i].handle && slot<0)slot=(int)i;
+    }
+    if(!loop){unsigned attempts=0;while(!cache_sound(sample) && attempts++<24 && audio_preempt(actor,volume)){} }
+    if(slot<0)for(unsigned i=0;i<24;i++)if(!actor_voices[i].handle){slot=(int)i;break;}
+    if(slot<0 || !cache_sound(sample)){if(loop)audio_ambient_rejects++;else audio_cache_rejects++;return 0;}
+    int pitch=loop?loaded_map.actors[actor].data[14]:64;if(pitch<1)pitch=64;
+    mm_sound_effect effect={.id=actor_sound_ids[sample-1],.rate=(mm_hword)(pitch*16),.handle=0,.volume=(mm_byte)volume,.panning=(mm_byte)pan};
+    mm_sfxhand handle=mmEffectEx(&effect);
+    if(!handle){audio_handle_rejects++;if(!loop)audio_preempt(actor,volume);return 0;}
+    if(!loop){audio_started++;if(loaded_map.actors[actor].type==ACTOR_SPECIAL_EVENT)audio_focus_until=campaign.ticks+30;}
+    if(loop)ambient_last_audible[slot]=campaign.ticks;
+    actor_voices[slot]=(ActorVoice){sample,loop && actor_sound_loops[sample-1] ? UINT32_MAX : campaign.ticks+(unsigned)actor_sound_ticks[sample-1]*64/(unsigned)pitch+6,actor,handle,loop};
+    return 1;
+}
+static unsigned actor_ambient_sample(unsigned actor) {
+    const ActorDef *a=&loaded_map.actors[actor];
+    if(a->type==ACTOR_DISPATCHER)return 0;
+    if(campaign.ambient_override[actor])return campaign.ambient_override[actor];
+    if(a->type==ACTOR_MOVER)for(unsigned i=0;i<loaded_map.mover_count;i++)
+        if(loaded_map.movers[i].actor==actor){
+            const MoverState *m=&campaign.movers.states[i];
+            if(m->active)return (unsigned)a->data[10];
+            /* Vortex armoury field retracts permanently. The opening
+             * one-shot has its own voice. Never reselect the idle hum. */
+            if(!current_map && a->export_index==5641 && m->key)return 0;
+            break;
+        }
+    return (unsigned)a->data[12];
+}
+static void campaign_audio_tick(int paused) {
+    if(paused){flare_burn_handle=0;for(unsigned i=0;i<24;i++)actor_voices[i].handle=0;campaign.sound_count=0;return;}
+    for(unsigned i=0;i<24;i++)if(actor_voices[i].handle && campaign.ticks>=actor_voices[i].until){mmEffectCancel(actor_voices[i].handle);actor_voices[i].handle=0;}
+    if(sound_cache_bytes>AUDIO_CACHE_TARGET && campaign.ticks%6==0)
+        audio_evict_idle(); /* Return burst space gradually as voices finish. */
+    for(unsigned i=0;i<campaign.sound_count;i++){
+        CampaignSound *request=&campaign.sounds[i];if(request->loop)continue;
+        audio_requests++;
+        if(!actor_sound_play(request->actor,request->sample,0)){
+            if(audio_pending_count<16)audio_pending[audio_pending_count++]=(PendingAudio){request->actor,request->sample,campaign.ticks+2,campaign.ticks+120};
+            else {audio_expired++;campaign.dropped_sounds++;}
+        }
+    }
+    for(unsigned i=0;i<audio_pending_count;){
+        PendingAudio *q=&audio_pending[i];
+        if(campaign.ticks>=q->expires){audio_expired++;campaign.dropped_sounds++;audio_pending[i]=audio_pending[--audio_pending_count];continue;}
+        if(campaign.ticks>=q->due){audio_retries++;q->due=campaign.ticks+2;if(actor_sound_play(q->actor,q->sample,0)){audio_pending[i]=audio_pending[--audio_pending_count];continue;}}
+        i++;
+    }
+    campaign.sound_count=0;
+    if(campaign.ticks%6==0) {
+        zone_reverb(current_map?0:campaign_zone(&loaded_map.scene,retail_camera.position));
+        AmbientLayer layers[AMBIENT_LIMIT];
+        unsigned count=0;
+        for(unsigned i=0;i<loaded_map.actor_count;i++){
+            unsigned sample=actor_ambient_sample(i);
+            if(!sample || sample>ACTOR_SOUND_COUNT)continue;
+            int pan,volume=actor_volume(i,&pan,1);
+            if(!volume)continue;
+            unsigned pitch=loaded_map.actors[i].data[14];
+            /* A competing emitter needs a clear advantage. Near the edge
+             * of a sound radius, retain existing layers down to gain one. */
+            unsigned bonus=0;
+            for(unsigned k=0;k<24;k++){
+                const ActorVoice *v=&actor_voices[k];
+                if(v->handle && v->loop && v->sample==sample &&
+                   (unsigned)loaded_map.actors[v->actor].data[14]==pitch){
+                    bonus=actor_sound_loops[sample-1]?20:8;
+                    if(v->actor==i)bonus+=4;
+                    break;
+                }
+            }
+            if(volume>=4 || bonus)
+                ambient_insert(layers,&count,(AmbientLayer){i,sample,pitch,(unsigned)volume+bonus});
+        }
+        /* Choose the new emitter before cancelling a voice. Keep a real loop
+         * muted across brief gaps only when the slot isn't needed elsewhere. */
+        unsigned spare=AMBIENT_LIMIT-count;
+        for(unsigned i=0;i<24;i++){
+            ActorVoice *v=&actor_voices[i];
+            if(!v->handle)continue;
+            if(v->loop){
+                unsigned pitch=loaded_map.actors[v->actor].data[14],j=0;
+                while(j<count && (layers[j].sample!=v->sample || layers[j].pitch!=pitch))j++;
+                if(j<count){
+                    if(v->actor!=layers[j].actor)audio_ambient_handoffs++;
+                    v->actor=layers[j].actor;
+                    ambient_last_audible[i]=campaign.ticks;
+                }else if(spare && actor_sound_loops[v->sample-1] &&
+                         actor_ambient_sample(v->actor)==v->sample &&
+                         campaign.ticks-ambient_last_audible[i]<AMBIENT_HOLD_TICKS){
+                    spare--;
+                    mmEffectVolume(v->handle,0);
+                    continue;
+                }else{
+                    mmEffectCancel(v->handle);v->handle=0;audio_ambient_evictions++;
+                    continue;
+                }
+            }
+            int pan=128,volume=actor_volume(v->actor,&pan,v->loop);
+            if(v->loop && campaign.ticks<audio_focus_until)volume=volume*3/4;
+            mmEffectVolume(v->handle,(unsigned)volume);
+            mmEffectPanning(v->handle,(unsigned)pan);
+        }
+        for(unsigned j=0;j<count;j++)actor_sound_play(layers[j].actor,layers[j].sample,1);
+    }
+    audio_ambient_active=0;for(unsigned i=0;i<24;i++)audio_ambient_active+=actor_voices[i].handle && actor_voices[i].loop;
+    if(campaign.ticks%6==0) {
+        int loudest=0,pan=128;
+        for(unsigned i=0;i<32;i++){
+            const CampaignDebris *d=&campaign.debris[i];
+            if(d->kind!=5 || !d->life)continue;
+            int32_t at[3];for(int j=0;j<3;j++)at[j]=d->position[j]/65536;
+            int side=128;
+            int volume=position_volume(at,(int)((int64_t)loaded_map.unit_scale_q16*400/65536),128,&side);
+            if(volume>loudest){loudest=volume;pan=side;}
+        }
+        if(flare_burn_handle && (!loudest || campaign.ticks>=flare_burn_end)){
+            mmEffectCancel(flare_burn_handle);flare_burn_handle=0;
+        }
+        if(loudest && !flare_burn_handle){
+            static unsigned loaded;
+            if(!loaded && !mmLoadEffect(SFX_FLARE_BURN))loaded=1;
+            if(loaded){mm_sound_effect e={.id=SFX_FLARE_BURN,.rate=1024,.volume=loudest,.panning=pan};
+                flare_burn_handle=mmEffectEx(&e);flare_burn_end=UINT32_MAX;}
+        } else if(flare_burn_handle){mmEffectVolume(flare_burn_handle,loudest);mmEffectPanning(flare_burn_handle,pan);}
+    }
+    static unsigned loaded_cues;
+    static const unsigned cue_ids[]={SFX_DISP_IMPACT,SFX_MONSTER_PAIN,SFX_MONSTER_DEATH,
+        SFX_GIB_LAND,SFX_WATER_IN,SFX_WATER_OUT,SFX_FLARE_START,SFX_FLARE_END,SFX_MONSTER_ALERT};
+    for (unsigned i=0;i<campaign.cue_count;i++) {
+        const PositionCue *cue=&campaign.cues[i];
+        int pan=128,radius=(int)((int64_t)loaded_map.unit_scale_q16*1600/65536);
+        int volume=position_volume(cue->point,radius,255,&pan);
+        if (!volume) continue;
+        unsigned id;
+        if (cue->kind==CUE_ACTOR) {
+            /* The few authored tink/gib waves have dedicated, lazily loaded
+             * references held for the life of the mixer. */
+            if (!cue->sample || cue->sample>ACTOR_SOUND_COUNT) continue;
+            static unsigned char resident[ACTOR_SOUND_COUNT];
+            id=actor_sound_ids[cue->sample-1];
+            if (!resident[cue->sample-1]) {if(mmLoadEffect(id))continue;resident[cue->sample-1]=1;}
+        } else {
+            id=cue_ids[cue->kind];
+            if(cue->kind!=CUE_IMPACT && !(loaded_cues&(1u<<cue->kind))) {
+                if(mmLoadEffect(id))continue;
+                loaded_cues|=1u<<cue->kind;
+            }
+        }
+        mm_sound_effect effect={.id=id,.rate=1024,.volume=volume,.panning=pan};
+        mm_sfxhand handle=mmEffectEx(&effect);
+        if(handle)mmEffectRelease(handle);
+    }
+    campaign.cue_count=0;
+    if(campaign.music_request) {
+        int section=music_request(&music_fade,campaign.music_section,campaign.music_transition,vblank_counter);
+        apply_music(section,paused);
+        campaign.music_request=0;
+    }
+}
+#endif
+static void player_voice(unsigned id,unsigned bit) {
+    static unsigned loaded;
+    if(!(loaded&bit)){if(mmLoadEffect(id))return;loaded|=bit;}
+    mmEffect(id);
+}
+static void audio_init(void) {
+#ifdef HAVE_CAMPAIGN
+    mmInitDefault("nitro:/soundbank.bin");
+    mmSelectMode(MM_MODE_C);
+#else
+    mmInitDefaultMem((mm_addr)soundbank_bin);
+#endif
+    mmLoad(MOD_VORTEX);
+    mmLoadEffect(SFX_DISP_SHOT);
+#ifdef HAVE_CAMPAIGN
+    mmLoadEffect(SFX_DISP_CHARGE);mmLoadEffect(SFX_DISP_IMPACT);
+    mmLoadEffect(SFX_DISP_SELECT);
+    mmLoadEffect(SFX_STONE_STEP1);mmLoadEffect(SFX_STONE_STEP2);mmLoadEffect(SFX_STONE_STEP3);mmLoadEffect(SFX_PLAYER_JUMP);
+#endif
+    mmLoadEffect(SFX_PLAYER_LAND);
+#ifndef HAVE_CAMPAIGN
+    mmLoadEffect(SFX_MAG_SHOT);
+    mmLoadEffect(SFX_WEAPON_SELECT);
+#endif
+    mmLoadEffect(SFX_METAL_STEP);
+#ifdef HAVE_CAMPAIGN
+    mmLoadEffect(SFX_SUIT_PICKUP);
+    mmLoadEffect(SFX_HEALTH_PICKUP);mmLoadEffect(SFX_WEAPON_PICKUP);mmLoadEffect(SFX_ARMOR_PICKUP);
+    mmLoadEffect(SFX_TRANSLATOR_MESSAGE);mmLoadEffect(SFX_INVENTORY_PICKUP);
+#endif
+    mmSetEffectsVolume(768);
+    start_map_music();
+}
+#endif
+#ifdef HAVE_PACKAGE
+#include "package_data.h"
+static Package loaded_package;
+static int package_valid;
+#endif
+#ifdef HAVE_BSP
+#ifdef HAVE_CAMPAIGN
+static Scene bsp_scene;
+#else
+#include "bsp_data.h"
+#endif
+static inline unsigned world_color(unsigned i,unsigned corner) {
+    unsigned color=bsp_scene.colors[i];
+#ifdef HAVE_CAMPAIGN
+    if(color&32768)return light_color(&lighting,lighting.corners[(color&32767)+corner]);
+#else
+    (void)corner;
+#endif
+    return color;
+}
+#ifdef HAVE_CAMPAIGN
+static inline unsigned illuminated_corner(unsigned i,unsigned v,const int16_t *p,unsigned shade) {
+    unsigned base=shade?shade:world_color(i,v);
+    unsigned mask=flashes.count?flashes.mask[i]:0;
+    return mask?flash_color(&flashes,mask,p[0],p[1],p[2],base):base;
+}
+#endif
+static uint16_t visible_triangles[SCENE_DRAW_LIMIT];
+static Combat combat;
+#endif
+#ifdef HAVE_TEXTURES
+#ifdef HAVE_CAMPAIGN
+#define GAME_TEXTURE_COUNT 120
+#else
+#include "textures.h"
+#endif
+static int game_texture_ids[GAME_TEXTURE_COUNT],floor_texture_ids[GAME_TEXTURE_COUNT];
+static unsigned char alpha_material[GAME_TEXTURE_COUNT];
+static unsigned char world_texture_usage[GAME_TEXTURE_COUNT],world_texture_sizes[GAME_TEXTURE_COUNT],floor_texture_sizes[GAME_TEXTURE_COUNT];
+static unsigned floor_only_textures,mixed_floor_textures;
+static unsigned weapon_texture_sizes[4];
+static unsigned char world_pan_materials[GAME_TEXTURE_COUNT];
+#ifdef HAVE_PROCEDURAL_TEXTURES
+#include "procedural_textures.h"
+static int procedural_ids[PROCEDURAL_TEXTURE_COUNT][16];
+static int procedural_floor_ids[PROCEDURAL_TEXTURE_COUNT][16];
+static unsigned char procedural_slot[GAME_TEXTURE_COUNT];
+
+static int animation_frame(int base,int alpha,int size,const unsigned char *pixels) {
+    unsigned char floor_pixels[16*16];
+    if(size==16){
+        for(int y=0;y<16;y++)for(int x=0;x<16;x++)floor_pixels[y*16+x]=pixels[(2*y+1)*32+2*x+1];
+        pixels=floor_pixels;
+    }
+    int id;glGenTextures(1,&id);glBindTexture(0,id);
+    if(!tracked_texture(alpha?GL_RGB8_A5:GL_RGB256,size,size,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD,pixels,NULL)){
+        glDeleteTextures(1,&id);return 0;
+    }
+    glAssignColorTable(0,base);
+    return id;
+}
+static void procedural_init(const unsigned char *alpha) {
+    memset(procedural_slot,0,sizeof(procedural_slot));
+    FILE *stream=fopen("nitro:/textures/map-frames.bin","rb");
+    if(!stream)return;
+    unsigned char pixels[1024] __attribute__((aligned(4)));
+    for(unsigned p=0;p<PROCEDURAL_TEXTURE_COUNT;p++) {
+        const ProceduralTexture *d=&procedural_textures[p];unsigned m=d->material;
+        if(d->map!=(unsigned)current_map || !world_texture_usage[m] || fseek(stream,d->offset,SEEK_SET))continue;
+        procedural_slot[m]=(unsigned char)(p+1);
+        procedural_ids[p][0]=game_texture_ids[m];
+        procedural_floor_ids[p][0]=floor_texture_ids[m];
+        for(unsigned f=1;f<d->frames;f++){
+            if(fread(pixels,1,sizeof(pixels),stream)!=sizeof(pixels))break;
+            if(world_texture_usage[m]&2)procedural_ids[p][f]=animation_frame(game_texture_ids[m],alpha[m],32,pixels);
+            if(world_texture_usage[m]&1)procedural_floor_ids[p][f]=animation_frame(floor_texture_ids[m],alpha[m],16,pixels);
+        }
+    }
+    fclose(stream);
+}
+static void procedural_release(void) {
+    for(unsigned p=0;p<PROCEDURAL_TEXTURE_COUNT;p++)for(unsigned f=1;f<16;f++){
+        if(procedural_ids[p][f])glDeleteTextures(1,&procedural_ids[p][f]);
+        if(procedural_floor_ids[p][f])glDeleteTextures(1,&procedural_floor_ids[p][f]);
+    }
+    memset(procedural_ids,0,sizeof(procedural_ids));
+    memset(procedural_floor_ids,0,sizeof(procedural_floor_ids));
+}
+#endif
+static int game_texture_for(unsigned material,int floor) {
+#ifdef HAVE_PROCEDURAL_TEXTURES
+    if(procedural_slot[material]){
+        unsigned p=procedural_slot[material]-1;
+        const ProceduralTexture *d=&procedural_textures[p];
+        unsigned frame=(campaign.ticks*d->rate/60)%d->frames;
+        int id=floor?procedural_floor_ids[p][frame]:procedural_ids[p][frame];
+        if(id)return id;
+    }
+#endif
+    if(floor && floor_texture_ids[material])return floor_texture_ids[material];
+    return game_texture_ids[material];
+}
+#ifdef HAVE_SURFACE_DETAIL
+#include "surface_detail_assets.h"
+static int detail_ids[DETAIL_TEXTURES];
+static unsigned detail_uploads;
+#endif
+static int textures_ready;
+static unsigned uploaded_texture_count;
+static void textures_init(void) {
+    vram_pool_select(VRAM_POOL_MAP);vram_pool_reset_map();
+    unsigned previous_texture=texture_vram_bytes,previous_palette=palette_vram_bytes;
+    texture_banks_init();
+#ifdef HAVE_CAMPAIGN
+    uploaded_texture_count=loaded_map.materials;
+#else
+    uploaded_texture_count=GAME_TEXTURE_COUNT;
+#endif
+    unsigned texture_size=ASSET_TEXTURE_SIZE;
+#ifdef HAVE_CAMPAIGN
+    texture_size=loaded_map.texture_size;
+#endif
+    memset(world_texture_usage,0,sizeof(world_texture_usage));
+    memset(world_pan_materials,0,sizeof(world_pan_materials));
+    memset(floor_texture_ids,0,sizeof(floor_texture_ids));
+    memset(floor_texture_sizes,0,sizeof(floor_texture_sizes));
+    floor_only_textures=mixed_floor_textures=0;
+#ifdef HAVE_CAMPAIGN
+    memset(alpha_material,0,sizeof(alpha_material));
+    for (unsigned t=0;t<loaded_map.scene.triangle_count;t++) {
+        unsigned material=loaded_map.scene.materials[t],flags=loaded_map.scene.flags[t];
+        if (flags&8) alpha_material[material]=1;
+        if (!(flags&2)) world_texture_usage[material]|=(flags&128)?1:2;
+        if (loaded_map.scene.pan_speeds && loaded_map.scene.pan_speeds[t]) world_pan_materials[material]=1;
+    }
+    for(unsigned t=0;t<loaded_map.scene.pan_count;t++)world_pan_materials[loaded_map.scene.materials[loaded_map.scene.pan_entries[t].primitive]]=1;
+    for (unsigned t=0;t<loaded_map.mover_triangle_count;t++) {
+        const MoverTriangle *triangle=&loaded_map.mover_triangles[t];
+        if (triangle->flags&8) alpha_material[triangle->material]=1;
+        if (!(triangle->flags&2)) world_texture_usage[triangle->material]|=2;
+    }
+#endif
+    glGenTextures((int)uploaded_texture_count,game_texture_ids);
+    textures_ready=1;
+    for (unsigned i=0;i<uploaded_texture_count;i++) {
+        world_texture_sizes[i]=0;
+        if(!world_texture_usage[i])continue;
+        glBindTexture(0,game_texture_ids[i]);
+#ifdef HAVE_CAMPAIGN
+        const void *pixels=loaded_map.texels+i*loaded_map.texture_size*loaded_map.texture_size;
+        const void *palette=loaded_map.palettes+i*256;
+#else
+        const void *pixels=game_texture_pixels[i];
+        const void *palette=game_texture_palettes[i];
+#endif
+        int alpha=0;
+#ifdef HAVE_CAMPAIGN
+        alpha=alpha_material[i];
+#else
+        alpha=game_texture_alpha[i];
+#endif
+        unsigned char floor_pixels[16*16];
+        for(unsigned y=0;y<16;y++)for(unsigned x=0;x<16;x++)
+            floor_pixels[y*16+x]=((const unsigned char *)pixels)[((2*y+1)*texture_size/32)*texture_size+(2*x+1)*texture_size/32];
+        int floor_only=world_texture_usage[i]==1;
+        unsigned resident_size=floor_only?16:texture_size;
+        world_texture_sizes[i]=(unsigned char)resident_size;
+        floor_only_textures+=floor_only;
+        if (!tracked_texture(alpha ? GL_RGB8_A5 : GL_RGB256,resident_size,resident_size,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD,floor_only?floor_pixels:pixels,NULL) ||
+            !tracked_palette(alpha ? 8 : 256,palette)) textures_ready=0;
+        int actual_width=0;glGetInt(GL_GET_TEXTURE_WIDTH,&actual_width);world_texture_sizes[i]=(unsigned char)actual_width;
+        if(floor_only){floor_texture_ids[i]=game_texture_ids[i];floor_texture_sizes[i]=(unsigned char)actual_width;}
+        else if(world_texture_usage[i]&1) {
+            mixed_floor_textures++;
+            glGenTextures(1,&floor_texture_ids[i]);glBindTexture(0,floor_texture_ids[i]);
+            if(!tracked_texture(alpha?GL_RGB8_A5:GL_RGB256,16,16,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD,floor_pixels,NULL))textures_ready=0;
+            glAssignColorTable(0,game_texture_ids[i]);
+            glGetInt(GL_GET_TEXTURE_WIDTH,&actual_width);floor_texture_sizes[i]=(unsigned char)actual_width;
+        }
+    }
+#ifdef HAVE_PROCEDURAL_TEXTURES
+    procedural_init(alpha_material);
+#endif
+    DC_FlushRange(world_texture_sizes,sizeof(world_texture_sizes));DC_FlushRange(floor_texture_sizes,sizeof(floor_texture_sizes));
+    map_texture_bytes=texture_vram_bytes-previous_texture;map_palette_bytes=palette_vram_bytes-previous_palette;
+#ifdef HAVE_CAMPAIGN
+    map_file_discard_textures(&loaded_map);bsp_scene=loaded_map.scene;scene_occlusion_reset();
+#endif
+}
+#endif
+#ifdef HAVE_VORTEX_PROPS
+#include "character_strips.h"
+#include "model_budget.h"
+/* The generic animation sphere can extend well outside a lying body.
+ * Cache the actual local bounds only for unrotated, single-pose draws. */
+static SceneBounds rigid_bounds[PROP_INSTANCE_COUNT];
+static int prop_texture_ids[PROP_TEXTURE_COUNT];
+static ModelProbe prop_lights[PROP_INSTANCE_COUNT];
+static uint16_t visible_props[PROP_INSTANCE_COUNT];
+static unsigned visible_prop_count,prop_polygons,prop_points,prop_omitted;
+static unsigned lod_near,lod_medium,lod_far,prop_portal_culled,prop_lod_saved,prop_occlusion_culled;
+static int32_t prop_occlusion_eye[3],prop_occlusion_positions[PROP_INSTANCE_COUNT][3];
+static unsigned char prop_occlusion_valid[PROP_INSTANCE_COUNT],prop_occlusion_hidden[PROP_INSTANCE_COUNT];
+static unsigned prop_occlusion_cursor;
+
+static uint64_t prop_zones[PROP_INSTANCE_COUNT];
+static int32_t prop_zone_position[PROP_INSTANCE_COUNT][3];
+static unsigned prop_zones_valid[PROP_INSTANCE_COUNT];
+static int prop_frame_ids[PROP_ANIMATED_COUNT][8];
+static int prop_texture_for(unsigned material) {
+    int slot=prop_animation_slot[material];
+    int id=slot>=0?prop_frame_ids[slot][(campaign.ticks/5)%8]:0;
+    return id?id:prop_texture_ids[material];
+}
+static void props_init(void) {
+    vram_pool_select(VRAM_POOL_MODEL);
+    for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++){
+        const PropMesh *m=&prop_meshes[prop_instances[i].mesh];
+        if(m->frames==1)model_bounds(&rigid_bounds[i],m->positions,m->vertices);
+    }
+    FILE *stream=fopen("nitro:/textures/props.bin","rb");if(!stream){textures_ready=0;return;}
+    unsigned char pixels[ASSET_TEXTURE_TEXELS] __attribute__((aligned(4)));
+    glGenTextures(PROP_TEXTURE_COUNT,prop_texture_ids);
+    for(unsigned i=0;i<PROP_TEXTURE_COUNT;i++) {
+        if(fread(pixels,1,sizeof(pixels),stream)!=sizeof(pixels)){textures_ready=0;break;}
+        glBindTexture(0,prop_texture_ids[i]);
+        int slot=prop_animation_slot[i];
+        tracked_texture(slot<0?GL_RGB256:GL_RGB8_A5,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,GL_TEXTURE_COLOR0_TRANSPARENT|TEXGEN_TEXCOORD,pixels,NULL);
+        tracked_palette(slot<0?256:8,prop_palettes[i]);
+        if(slot>=0)prop_frame_ids[slot][0]=prop_texture_ids[i];
+    }
+    fclose(stream);
+    stream=fopen("nitro:/textures/prop-frames.bin","rb");
+    if(!stream)return;
+    for(unsigned a=0;a<PROP_ANIMATED_COUNT;a++)for(unsigned f=1;f<8;f++){
+        if(fread(pixels,1,sizeof(pixels),stream)!=sizeof(pixels)){fclose(stream);return;}
+        int id;glGenTextures(1,&id);glBindTexture(0,id);
+        if(tracked_texture(GL_RGB8_A5,32,32,TEXGEN_TEXCOORD,pixels,NULL)){
+            glAssignColorTable(0,prop_frame_ids[a][0]);prop_frame_ids[a][f]=id;
+        }else glDeleteTextures(1,&id);
+    }
+    fclose(stream);
+}
+/* A positive sightline earns a geometry reservation. Failed rays only affect
+ * priority: a limb or the edge of a model can still be visible. */
+static int prop_in_sight(const ActorState *state,const ActorDef *actor) {
+    SceneHit hit;
+    unsigned blocking_actor;
+    int32_t target[3];
+    memcpy(target,state->position,sizeof(target));
+    if(!scene_trace(&bsp_scene,retail_camera.position,target,&hit) &&
+       !movers_trace_opaque(&campaign.movers,retail_camera.position,target,&hit,&blocking_actor))return 1;
+    if(actor->height<2)return 0;
+    target[1]+=actor->height/2;
+    return !scene_trace(&bsp_scene,retail_camera.position,target,&hit) &&
+           !movers_trace_opaque(&campaign.movers,retail_camera.position,target,&hit,&blocking_actor);
+}
+#include "visibility_budget.h"
+static WorldCover covers[24];
+static unsigned cover_count;
+static void select_covers(unsigned count){
+    cover_count=0;
+    if(!RENDER_CPU_CULL || !bsp_scene.bounds)return;
+    for(unsigned n=0;n<count && n<500 && cover_count<24;n++){
+        unsigned id=visible_triangles[n];
+        if(world_cover(&bsp_scene,id,retail_camera.position,covers+cover_count))cover_count++;
+    }
+}
+static RENDER_HOT int behind_cover(const int32_t p[3],const int32_t e[3]){
+    for(unsigned k=0;k<cover_count;k++)
+        if(cover_hides(covers+k,retail_camera.position,p,e))return 1;
+    return 0;
+}
+static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,uint64_t zones,unsigned borrow,unsigned pickup_polys,unsigned pickup_points) {
+    static uint8_t retained[PROP_INSTANCE_COUNT];
+    static unsigned generation;
+    if(generation!=scene_generation){memset(retained,0,sizeof(retained));generation=scene_generation;}
+    int vertical_limit=scene_vertical_tangent();
+    visible_prop_count=prop_polygons=prop_points=prop_omitted=0;
+    lod_near=lod_medium=lod_far=prop_portal_culled=prop_lod_saved=prop_occlusion_culled=0;if(current_map)return;
+    int eye_changed=RENDER_CPU_CULL && memcmp(prop_occlusion_eye,retail_camera.position,sizeof(prop_occlusion_eye));
+    if(eye_changed) {
+        memset(prop_occlusion_valid,0,sizeof(prop_occlusion_valid));memcpy(prop_occlusion_eye,retail_camera.position,sizeof(prop_occlusion_eye));
+    }
+    /* At most two proofs per render. Results are reused only for an exact eye
+     * and actor position; movement never reuses a stale hidden result. */
+    for(unsigned work=0;RENDER_CPU_CULL && work<2 && !eye_changed;work++) {
+        unsigned i=prop_occlusion_cursor++%PROP_INSTANCE_COUNT;const PropMesh *m=&prop_meshes[prop_instances[i].mesh];
+        const ActorState *state=&campaign.states[prop_instances[i].actor];
+        int32_t extent[3];for(int j=0;j<3;j++)extent[j]=(int)m->radius*7100/4096+1;
+        if(!state->used && (!prop_occlusion_valid[i] || memcmp(prop_occlusion_positions[i],state->position,sizeof(state->position)))) {
+            prop_occlusion_hidden[i]=(unsigned char)scene_box_occluded(&bsp_scene,retail_camera.position,state->position,extent);
+            memcpy(prop_occlusion_positions[i],state->position,sizeof(state->position));prop_occlusion_valid[i]=1;
+        }
+    }
+    uint8_t rank[PROP_INSTANCE_COUNT];
+    uint32_t distances[PROP_INSTANCE_COUNT];
+    const int close_range=(int)((int64_t)loaded_map.unit_scale_q16*420/65536);
+    int32_t f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);
+    for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++) {
+        const PropInstance *instance=&prop_instances[i];const PropMesh *m=&prop_meshes[instance->mesh];
+        const ActorState *s=&campaign.states[instance->actor];
+        if(s->used || (loaded_map.actors[instance->actor].flags&ACTOR_HIDDEN)){retained[i]=0;continue;}
+        int grid_reject=RENDER_CPU_CULL && bsp_scene.node_mask && i<64 &&
+           !(bsp_scene.node_mask[512+(i>>3)]&(1u<<(i&7))) &&
+           loaded_map.actors[instance->actor].type!=ACTOR_SKAARJ;
+        int depth=0,side=0,vertical=0;
+        for(int j=0;j<3;j++){int delta=s->position[j]-retail_camera.position[j];depth+=f[j]*delta;side+=r[j]*delta;vertical+=u[j]*delta;}
+        int radius=(int)m->radius*7100;
+        if(RENDER_CPU_CULL && (depth+radius<bsp_scene.near_clip*4096 || depth-radius>bsp_scene.far_clip*4096 ||
+           (int64_t)(abs(side)-radius)*4096>(int64_t)(depth+radius)*3825 ||
+           (int64_t)(abs(vertical)-radius)*4096>(int64_t)(depth+radius)*vertical_limit))continue;
+        /* A grid or portal boundary may split a visible mesh. Check a
+         * nearby or recently drawn model before accepting a coarse rejection. */
+        int rescue=retained[i] || (depth>0 && depth<close_range*4096 &&
+                   abs(side)<depth && abs(vertical)<depth);
+        if(grid_reject && !rescue){prop_occlusion_culled++;continue;}
+        if(RENDER_CPU_CULL && (!prop_zones_valid[i] || memcmp(prop_zone_position[i],s->position,sizeof(s->position)))) {
+            int32_t extent[3]={radius/4096+1,radius/4096+1,radius/4096+1};
+            prop_zones[i]=scene_box_zones(&bsp_scene,s->position,extent);
+            memcpy(prop_zone_position[i],s->position,sizeof(s->position));prop_zones_valid[i]=1;
+        }
+
+        int32_t extent[3]={radius/4096+1,radius/4096+1,radius/4096+1};
+        if(RENDER_CPU_CULL && m->frames==1 && prop_animations[instance->mesh].mode!=3 &&
+           loaded_map.actors[instance->actor].type!=ACTOR_SKAARJ &&
+           !(campaign.role[instance->actor]==ROLE_BODY && s->timer>campaign.ticks)){
+            const SceneBounds *b=rigid_bounds+i;
+            int32_t center[3];
+            for(int j=0;j<3;j++){
+                center[j]=s->position[j]+(b->low[j]+b->high[j])/2;
+                extent[j]=(b->high[j]-b->low[j])/2+8;
+            }
+            if(model_outside(b,f,r,u,depth,side,vertical,vertical_limit) ||
+               behind_cover(center,extent)){prop_occlusion_culled++;continue;}
+            /* Portal tests use the original actor origin. */
+            for(int j=0;j<3;j++)extent[j]=radius/4096+1;
+        }else if(behind_cover(s->position,extent)){prop_occlusion_culled++;continue;}
+        int rescued=0;
+        if(RENDER_CPU_CULL && (grid_reject || !(prop_zones[i]&zones) ||
+           !scene_model_visible(&bsp_scene,&retail_camera,s->position,extent,prop_zones[i]))){
+            if(!rescue || !prop_in_sight(s,&loaded_map.actors[instance->actor])){
+                if(grid_reject)prop_occlusion_culled++;else prop_portal_culled++;
+                continue;
+            }
+            rescued=1;
+        }
+        if(RENDER_CPU_CULL && prop_occlusion_valid[i] && prop_occlusion_hidden[i] && !memcmp(prop_occlusion_positions[i],s->position,sizeof(s->position))){prop_occlusion_culled++;continue;}
+        /* Sort by actual distance. Signed view depth can put off-axis props
+         * or a large model behind the eye ahead of a visible character. */
+        int64_t distance_sq=0;
+        for(int k=0;k<3;k++){
+            int32_t delta=s->position[k]-retail_camera.position[k];
+            distance_sq+=(int64_t)delta*delta;
+        }
+        const ActorDef *actor=&loaded_map.actors[instance->actor];
+        int runner=actor->type==ACTOR_SKAARJ && s->health>0;
+        int body=campaign.role[instance->actor]==ROLE_BODY || actor->type==ACTOR_CHAIR;
+        unsigned role=campaign.role[instance->actor];
+        int pickup=(actor->type>=ACTOR_HEALTH && actor->type<=ACTOR_WEAPON_POWERUP) || role>=ROLE_FLARE;
+        int offset=abs(side)>abs(vertical)?abs(side):abs(vertical);
+        int central=depth>0 && offset<depth/3;
+        int focused=depth>0 && offset<depth/6;
+        int in_range=distance_sq<=(int64_t)close_range*close_range;
+        /* Centered pickups and tightly focused props passed the visibility
+         * tests. Let them use spare model slots even when a door or rail
+         * obscures their origin. Confirmed sightlines take precedence. */
+        unsigned priority=focused || (central && pickup)?4:5;
+        if(rescued || (depth>0 && (runner || focused || pickup || (retained[i] && central) ||
+           (in_range && (body || central || retained[i]))) && prop_in_sight(s,actor))){
+            if(runner)priority=0;
+            else if(pickup && (central || in_range))priority=1;
+            else if(central || (pickup && retained[i]) || (body && retained[i] && in_range))priority=2;
+            else if(body || pickup || retained[i])priority=3;
+            else priority=3;
+        }
+        rank[i]=priority;
+        /* A drawn model keeps its place across small camera movements.
+         * Hidden, collected and destroyed actors still leave immediately. */
+        if(retained[i])distance_sq-=distance_sq/2;
+        distances[i]=(uint32_t)(distance_sq>UINT32_MAX?UINT32_MAX:distance_sq);
+        unsigned at=visible_prop_count++;
+        while(at){
+            unsigned prev=visible_props[at-1];
+            if(rank[prev]<priority || (rank[prev]==priority && distances[prev]<=distances[i]))break;
+            visible_props[at]=prev;at--;
+        }
+        visible_props[at]=(uint16_t)i;
+    }
+    for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++)if(retained[i])retained[i]--;
+    unsigned kept=0,deferred=0;
+    uint16_t retry[PROP_INSTANCE_COUNT];
+    /* Keep confirmed actors and the ordinary distance order first. Retry
+     * only after every model that fits the original policy has a slot. */
+    unsigned extra=bsp_scene.node_mask ? (borrow<16?borrow:16) : 0;
+    for(unsigned pass=0;pass<2;pass++){
+        unsigned total=pass?deferred:visible_prop_count;
+        for(unsigned j=0;j<total;j++){
+            unsigned instance=pass?retry[j]:visible_props[j];
+            unsigned mesh=prop_instances[instance].mesh;
+            unsigned faces=prop_meshes[mesh].polygons;
+            unsigned points=character_streams[mesh].vertices;
+            unsigned credit=pass?extra:model_credit(rank[instance],kept,borrow);
+            if(!model_fits(prop_polygons+pickup_polys+faces,prop_points+pickup_points+points,
+                           budget,vertex_budget,credit)){
+                if(!pass && credit<extra)retry[deferred++]=instance;
+                else prop_omitted+=faces;
+                continue;
+            }
+            prop_polygons+=faces;
+            prop_points+=points;
+            if(!pass)retained[instance]=6;
+            visible_props[kept++]=(uint16_t)instance;
+        }
+    }
+    lod_near=kept;
+    visible_prop_count=kept;
+}
+/* Original poses are stored on the card. Only current visible animation
+ * frames occupy the two cache slots. Frame zero is also the I/O fallback. */
+static const short (*prop_frame(unsigned mesh,unsigned frame))[3] {
+    const PropMesh *m=&prop_meshes[mesh];
+    if(prop_clip_offsets[mesh]<0)return m->positions+frame*m->vertices;
+    if(!frame)return m->positions;
+    static FILE *poses;
+    static struct {
+        unsigned mesh,frame,valid;
+        short points[PROP_CLIP_VERTICES][3];
+    } slots[2];
+    static unsigned victim;
+    for(unsigned i=0;i<2;i++)if(slots[i].valid && slots[i].mesh==mesh && slots[i].frame==frame)
+        return slots[i].points;
+    if(!poses)poses=fopen("nitro:/textures/poses.bin","rb");
+    unsigned i=victim++%2;
+    slots[i].valid=0;
+    if(!poses || fseek(poses,prop_clip_offsets[mesh]+frame*m->vertices*6,SEEK_SET) ||
+       fread(slots[i].points,6,m->vertices,poses)!=m->vertices)return m->positions;
+    slots[i].mesh=mesh;slots[i].frame=frame;slots[i].valid=1;
+    return slots[i].points;
+}
+static inline void prop_material(unsigned tex,unsigned flags,unsigned tint,unsigned fog,int silhouette){
+    glColor((flags&8) && !silhouette?RGB15(23,23,23):tint);
+    glBindTexture(0,prop_texture_for(tex));
+    glTexParameter(0,TEXGEN_TEXCOORD|(flags&4?GL_TEXTURE_COLOR0_TRANSPARENT:0));
+    int alpha=(flags&8) && prop_animation_slot[tex]<0?18:31;
+    glPolyFmt(fog|POLY_ALPHA(alpha)|POLY_CULL_NONE|POLY_ID(flags&8?23:0));
+}
+
+static RENDER_HOT void props_draw(void) {
+    glEnable(GL_TEXTURE_2D);glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE);glColor(RGB15(23,23,23));
+    for(unsigned i=0;i<visible_prop_count;i++) {
+        const PropInstance *instance=&prop_instances[visible_props[i]];const PropMesh *m=&prop_meshes[instance->mesh];
+        const ActorState *s=&campaign.states[instance->actor];unsigned frame=0;
+        const PropAnimation *anim=&prop_animations[instance->mesh];
+        if(anim->mode==1){frame=s->phase ? (unsigned)((uint64_t)(campaign.ticks-s->timer)*anim->rate/(60*256)) : 0;if(frame>=m->frames)frame=m->frames-1;}
+        else if(anim->mode==2)frame=(unsigned)((uint64_t)campaign.ticks*anim->rate/(60*256))%m->frames;
+        else if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ && s->phase==2) {
+            frame=m->idle_frames+m->run_frames+(campaign.ticks-s->timer)/12;
+            if(frame>=m->frames)frame=m->frames-1;
+        }
+        else if(m->frames>1)frame=s->phase==1 && m->run_frames ? m->idle_frames+(campaign.ticks/4)%m->run_frames : (campaign.ticks/10)%m->idle_frames;
+        const short (*points)[3]=prop_frame(instance->mesh,frame);
+        glPushMatrix();glTranslate3f32(s->position[0],s->position[1],s->position[2]);
+        if(campaign.role[instance->actor]==ROLE_BODY && s->timer>campaign.ticks){
+            unsigned remaining=s->timer-campaign.ticks;
+            if(remaining<=10)glRotateZi((int)remaining*54);
+        }
+        if(anim->mode==3){
+            glRotateYi(anim->rotation[1]/2);glRotateZi(anim->rotation[0]/2);
+            glRotateXi(-(anim->rotation[2]/2+(int)((int64_t)campaign.ticks*anim->roll_rate/120)));
+        }
+        if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ)glRotateYi(-(s->yaw-loaded_map.actors[instance->actor].data[6]));
+        /* Preserve the original mesh, breathing poses and masked texels.
+         * Backlit silhouettes must not inherit the green distance fog. */
+        int silhouette=loaded_map.actors[instance->actor].type==ACTOR_SKAARJ &&
+            (s->phase==SKAARJ_DUCT_WAIT || s->phase==SKAARJ_DUCT_GLIMPSE);
+        unsigned fog=silhouette?0:object_fog(s->position);
+        unsigned type=loaded_map.actors[instance->actor].type;
+        int pickup=(type>=ACTOR_HEALTH && type<=ACTOR_WEAPON_POWERUP) ||
+                   campaign.role[instance->actor]>=ROLE_FLARE;
+        unsigned tint=silhouette?RGB15(1,2,1):RGB15(23,23,23);
+        if(!silhouette && lighting.count)
+            tint=model_light(&prop_lights[visible_props[i]],&bsp_scene,&lighting,
+                             s->position,campaign.ticks,pickup?12:7);
+        if(!silhouette && flashes.count)tint=flash_model(&flashes,&bsp_scene,s->position,tint);
+        const CharacterStream *stream=&character_streams[instance->mesh];
+        const unsigned short *cmd=stream->data,*end=cmd+stream->words;
+        int last=-1;
+        while(cmd<end){
+            int key=*cmd++,count=(int16_t)*cmd++;
+            if(key!=last){
+                prop_material(key>>4,key&15,tint,fog,silhouette);
+                last=key;
+            }
+            glBegin(count>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
+            for(int v=abs(count);v;v--){
+                const short *p=points[*cmd++];
+                unsigned uv=*cmd++;
+                glTexCoord2t16((uv&255)*ASSET_TEXTURE_SIZE/16,(uv>>8)*ASSET_TEXTURE_SIZE/16);
+                glVertex3v16(p[0],p[1],p[2]);
+            }
+            glEnd();
+        }
+        glPopMatrix(1);
+    }
+}
+#endif
+#ifdef HAVE_DEBRIS
+_Static_assert(sizeof(debris_streams)/sizeof(*debris_streams)==DEBRIS_MESH_COUNT,"debris streams");
+static int debris_texture_ids[DEBRIS_TEXTURE_COUNT];
+static unsigned debris_drawn,debris_points,debris_omitted;
+static void debris_init(void) {
+    vram_pool_select(VRAM_POOL_MODEL);
+    glGenTextures(DEBRIS_TEXTURE_COUNT,debris_texture_ids);
+    for(unsigned i=0;i<DEBRIS_TEXTURE_COUNT;i++) {
+        const DebrisTexture *t=&debris_textures[i];glBindTexture(0,debris_texture_ids[i]);
+        tracked_texture(t->alpha ? GL_RGB8_A5 : GL_RGB256,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,TEXGEN_TEXCOORD,t->pixels,NULL);
+        tracked_palette(t->alpha ? 8 : 256,t->palette);
+    }
+}
+/* Freeze the selection before world visibility. Every accepted mesh
+ * costs at least one polygon. No simulation runs until after submission. */
+static struct { uint16_t index; int scale; } debris_list[DEBRIS_DRAW_LIMIT];
+static unsigned debris_count;
+static const CampaignDebris *debris_at(unsigned i,CampaignDebris *placed) {
+    if(i<32)return &campaign.debris[i];
+    unsigned actor=campaign.touch_actors[i-32];
+    if(campaign.role[actor]!=ROLE_FLARE || campaign.states[actor].used)return NULL;
+    *placed=(CampaignDebris){.kind=6,.life=1,.size=256,.mesh=14};
+    for(int j=0;j<3;j++)placed->position[j]=campaign.states[actor].position[j]*65536;
+    return placed;
+}
+static void debris_visibility(const int32_t f[3],const int32_t r[3],const int32_t u[3]) {
+    debris_count=debris_drawn=debris_points=debris_omitted=0;
+    unsigned placed_count=current_map?campaign.touch_actor_count:0;
+    for(unsigned i=0;i<32+placed_count;i++) {
+        CampaignDebris placed;
+        const CampaignDebris *d=debris_at(i,&placed);
+        if(!d || !d->life || d->mesh>=DEBRIS_MESH_COUNT || d->texture>=DEBRIS_TEXTURE_COUNT)continue;
+        int depth=0,side=0,vertical=0;
+        for(int j=0;j<3;j++){int delta=d->position[j]/65536-retail_camera.position[j];depth+=f[j]*delta/4096;side+=r[j]*delta/4096;vertical+=u[j]*delta/4096;}
+        const PropMesh *m=&debris_meshes[d->mesh];int scale=(int)((int64_t)d->size*16*loaded_map.unit_scale_q16/DEBRIS_UNIT_SCALE);
+        int radius=m->radius*scale/4096;
+        if(depth+radius<bsp_scene.near_clip || depth-radius>bsp_scene.far_clip || abs(side)>depth+radius*2 || abs(vertical)>depth+radius*2)continue;
+        if(debris_drawn+m->polygons>DEBRIS_DRAW_LIMIT){debris_omitted+=m->polygons;continue;}
+        if(!m->polygons)continue;
+        debris_drawn+=m->polygons;debris_points+=debris_streams[d->mesh].vertices;
+        debris_list[debris_count].index=(uint16_t)i;
+        debris_list[debris_count++].scale=scale;
+    }
+}
+static void debris_draw(void) {
+    for(unsigned j=0;j<debris_count;j++) {
+        unsigned i=debris_list[j].index;
+        int scale=debris_list[j].scale;
+        CampaignDebris placed;
+        const CampaignDebris *d=debris_at(i,&placed);
+        const PropMesh *m=&debris_meshes[d->mesh];
+        glPushMatrix();glTranslate3f32(d->position[0]/65536,d->position[1]/65536,d->position[2]/65536);
+        glRotateYi(-d->yaw);if(d->kind==2 || d->kind==3 || d->kind==5)glRotateXi(d->pitch);
+        glScalef32(scale,scale,scale);
+        glBindTexture(0,debris_texture_ids[d->texture]);
+        int32_t position[3]={d->position[0]/65536,d->position[1]/65536,d->position[2]/65536};
+        glColor(debris_light(gib_lights,i,d,&bsp_scene,&lighting,&flashes,position,campaign.ticks));
+        glPolyFmt(object_fog(position)|POLY_ALPHA(d->kind==2 ? 24 : d->kind==4 ? 25 : 31)|POLY_CULL_NONE|POLY_ID(16+i%8));
+        unsigned frame=0;
+        if(d->kind==1)frame=(campaign.ticks/10)%m->frames;
+        if(d->kind==4)frame=(12-d->life)/2;
+        if(d->kind==5 && d->life<=585)frame=DEBRIS_FLARE_OUT_FRAME;
+        const short (*positions)[3]=m->positions+frame*m->vertices;
+        const CharacterStream *stream=&debris_streams[d->mesh];
+        const unsigned short *cmd=stream->data,*end=cmd+stream->words;
+        unsigned bound=0;
+        while(cmd<end){
+            unsigned glow=*cmd++>>4;
+            int count=(int16_t)*cmd++;
+            if(glow!=bound){
+                glBindTexture(0,glow?prop_texture_for(PROP_FLARE_GLOW):debris_texture_ids[d->texture]);
+                bound=glow;
+            }
+            glBegin(count>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
+            for(int v=abs(count);v;v--,cmd+=3){
+                const short *p=positions[cmd[0]];
+                glTexCoord2t16((int16_t)cmd[1],(int16_t)cmd[2]);
+                glVertex3v16(p[0],p[1],p[2]);
+            }
+            glEnd();
+        }
+        glPopMatrix(1);
+    }
+}
+#endif
+#ifdef HAVE_WEAPONS
+#ifdef HAVE_WEAPON_STRIPS
+#include "weapon_strips.h"
+#else
+#include "weapons.h"
+#endif
+static unsigned weapon_cost(unsigned weapon) {
+#ifdef HAVE_WEAPON_STRIPS
+    return weapon ? MAG_COST : PISTOL_COST;
+#else
+    return weapon_meshes[weapon].polygons*3;
+#endif
+}
+#ifdef HAVE_DISPERSION_ASSETS
+#include "dispersion_assets.h"
+#define POSE_VERTICES (DISP_VERTICES > MAG_VERTICES ? DISP_VERTICES : MAG_VERTICES)
+static FILE *weapon_streams[2];
+static short pose_frames[2][POSE_VERTICES][3],last_pose[POSE_VERTICES][3],tween_pose[POSE_VERTICES][3];
+static int frame_ids[2]={-1,-1}, pose_weapon=-1;
+static unsigned last_serial;
+static FILE *open_weapon_stream(const char *path,unsigned vertices,unsigned frames) {
+    FILE *stream=fopen(path,"rb");
+    unsigned header[4];
+    if(stream && (fread(header,4,4,stream)!=4 || header[0]!=0x50575344 ||
+                  header[1]!=1 || header[2]!=vertices || header[3]!=frames)){
+        fclose(stream);return NULL;
+    }
+    return stream;
+}
+static const short (*weapon_frame(unsigned frame,unsigned preserve))[3] {
+    const WeaponMesh *mesh=&weapon_meshes[combat.weapon];
+    FILE *stream=weapon_streams[combat.weapon];
+    if(!stream || frame>=(combat.weapon?MAG_FRAMES:DISP_FRAMES))return mesh->positions;
+    for(unsigned i=0;i<2;i++)if(frame_ids[i]==(int)frame)return pose_frames[i];
+    unsigned slot=frame_ids[0]==(int)preserve;
+    frame_ids[slot]=-1;
+    if(fseek(stream,16+frame*mesh->vertices*6,SEEK_SET) ||
+       fread(pose_frames[slot],6,mesh->vertices,stream)!=mesh->vertices)return mesh->positions;
+    frame_ids[slot]=(int)frame;
+    return pose_frames[slot];
+}
+static void weapon_pose(void) {
+    unsigned a,b,mix;dispersion_pose(&combat,&a,&b,&mix);
+    unsigned count=weapon_meshes[combat.weapon].vertices;
+    int changed=pose_weapon!=combat.weapon;
+    if(changed){pose_weapon=combat.weapon;frame_ids[0]=frame_ids[1]=-1;}
+    if(last_serial!=combat.pose_serial){
+        if(!changed)memcpy(tween_pose,last_pose,count*sizeof(*last_pose));
+        last_serial=combat.pose_serial;
+    }
+    const short (*pa)[3]=weapon_frame(a,b),(*pb)[3]=weapon_frame(b,a);
+    if(changed)memcpy(tween_pose,pa,count*sizeof(*pa));
+    unsigned tween=combat.tween_ticks && combat.anim_ticks<combat.tween_ticks ? combat.anim_ticks*4096/combat.tween_ticks : 4096;
+    for(unsigned v=0;v<count;v++)for(int j=0;j<3;j++){
+        int value=pa[v][j]+(pb[v][j]-pa[v][j])*(int)mix/4096;
+        last_pose[v][j]=(short)(tween_pose[v][j]+(value-tween_pose[v][j])*(int)tween/4096);
+    }
+}
+
+#endif
+static int weapon_texture_ids[2];
+static int weapon_texture(unsigned i) {
+    vram_pool_select(VRAM_POOL_MODEL);
+    glGenTextures(1,&weapon_texture_ids[i]);
+    glBindTexture(0,weapon_texture_ids[i]);
+    if(!tracked_texture(GL_RGB256,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,TEXGEN_TEXCOORD,weapon_meshes[i].pixels,NULL)
+       || !tracked_palette(256,weapon_meshes[i].palette)){
+        glDeleteTextures(1,&weapon_texture_ids[i]);weapon_texture_ids[i]=0;return 0;
+    }
+    int w,h;glGetInt(GL_GET_TEXTURE_WIDTH,&w);glGetInt(GL_GET_TEXTURE_HEIGHT,&h);
+    weapon_texture_sizes[i*2]=w;weapon_texture_sizes[i*2+1]=h;
+    DC_FlushRange(weapon_texture_sizes,sizeof(weapon_texture_sizes));
+    return 1;
+}
+#ifdef HAVE_CAMPAIGN
+typedef struct {
+    short pose[MAG_VERTICES][3];
+#ifdef HAVE_WEAPON_STRIPS
+    short stream[MAG_WORDS];
+#else
+    unsigned short triangles[MAG_POLYGONS][3];
+    short uv[MAG_POLYGONS][6];
+#endif
+    unsigned short palette[256] __attribute__((aligned(4)));
+    unsigned char pixels[ASSET_TEXTURE_TEXELS];
+} MagModel;
+static MagModel *mag_model;
+static int mag_sounds[2];
+static unsigned mag_retry_tick;
+static void release_automag(void) {
+    mag_retry_tick=0;
+    if(!mag_model)return;
+#ifdef HAVE_DISPERSION_ASSETS
+    if(weapon_streams[1]){fclose(weapon_streams[1]);weapon_streams[1]=NULL;}
+    pose_weapon=-1;
+#endif
+#ifdef HAVE_AUDIO
+    if(mag_sounds[0])mmUnloadEffect(SFX_MAG_SHOT);
+    if(mag_sounds[1])mmUnloadEffect(SFX_WEAPON_SELECT);
+#endif
+    mag_sounds[0]=mag_sounds[1]=0;
+#ifdef HAVE_UNREAL_HUD
+    if(hud_ready)unreal_mag_hud(0);
+#endif
+    glDeleteTextures(1,&weapon_texture_ids[1]);weapon_texture_ids[1]=0;
+    weapon_texture_sizes[2]=weapon_texture_sizes[3]=0;
+    weapon_meshes[1]=(WeaponMesh){.vertices=MAG_VERTICES,.polygons=MAG_POLYGONS};
+    free(mag_model);mag_model=NULL;
+}
+static void acquire_automag(void) {
+    MagModel *m=malloc(sizeof(*m));
+    if(!m)return;
+    FILE *f=fopen("nitro:/weapons/automag-model.bin","rb");
+    int ok=f && fread(m,1,sizeof(*m),f)==sizeof(*m);
+    if(f)fclose(f);
+#ifdef HAVE_WEAPON_STRIPS
+    /* Validate the external command stream once, before the draw loop. */
+    unsigned pos=0,vertices=0,faces=0;
+    while(ok && pos+2<=MAG_WORDS){
+        int n=m->stream[pos+1];
+        unsigned count=abs(n);
+        if(m->stream[pos] || count<3 || (n<0 && count%3) || pos+2+3*count>MAG_WORDS){ok=0;break;}
+        vertices+=count;faces+=n<0?count/3:count-2;
+        pos+=2;
+        for(unsigned j=0;j<count;j++,pos+=3)if((unsigned)m->stream[pos]>=MAG_VERTICES)ok=0;
+    }
+    ok=ok && pos==MAG_WORDS && vertices==MAG_COST && faces==MAG_POLYGONS;
+#endif
+    if(!ok){free(m);return;}
+    weapon_meshes[1]=(WeaponMesh){.positions=m->pose,
+#ifndef HAVE_WEAPON_STRIPS
+        .triangles=m->triangles,.uv=m->uv,
+#endif
+        .pixels=m->pixels,.palette=m->palette,.vertices=MAG_VERTICES,.polygons=MAG_POLYGONS};
+    if(!weapon_texture(1)){
+        weapon_meshes[1]=(WeaponMesh){.vertices=MAG_VERTICES,.polygons=MAG_POLYGONS};free(m);return;
+    }
+    mag_model=m;
+#ifdef HAVE_DISPERSION_ASSETS
+    weapon_streams[1]=open_weapon_stream("nitro:/weapons/automag.bin",MAG_VERTICES,MAG_FRAMES);
+    if(!weapon_streams[1]){release_automag();return;}
+#endif
+#ifdef HAVE_UNREAL_HUD
+    if(hud_ready && !unreal_mag_hud(1)){release_automag();return;}
+#endif
+#ifdef HAVE_AUDIO
+    mag_sounds[0]=!mmLoadEffect(SFX_MAG_SHOT);
+    mag_sounds[1]=!mmLoadEffect(SFX_WEAPON_SELECT);
+    if(!mag_sounds[0] || !mag_sounds[1])release_automag();
+#endif
+}
+#endif
+static void weapons_init(void) {
+#ifndef HAVE_TEXTURES
+    texture_banks_init();
+#endif
+#ifdef HAVE_DISPERSION_ASSETS
+    weapon_streams[0]=open_weapon_stream("nitro:/weapons/dispersion.bin",DISP_VERTICES,DISP_FRAMES);
+#ifndef HAVE_CAMPAIGN
+    weapon_streams[1]=open_weapon_stream("nitro:/weapons/automag.bin",MAG_VERTICES,MAG_FRAMES);
+#endif
+#endif
+    weapon_texture(0);
+#ifndef HAVE_CAMPAIGN
+    weapon_texture(1);
+#endif
+}
+#ifdef HAVE_SURFACE_DETAIL
+static void detail_release(void) {
+    for(unsigned i=0;i<DETAIL_TEXTURES;i++)if(detail_ids[i])glDeleteTextures(1,&detail_ids[i]);
+    detail_uploads=0;
+    memset(detail_ids,0,sizeof(detail_ids));
+}
+static void detail_init(void) {
+    FILE *stream=fopen("nitro:/textures/surface-detail.bin","rb");if(!stream)return;
+    unsigned char pixels[1024] __attribute__((aligned(4)));
+    for(unsigned i=0;i<DETAIL_TEXTURES;i++) {
+        if(current_map && i<DETAIL_DOOR_TEXTURES)continue;
+        vram_pool_select(i<DETAIL_DOOR_TEXTURES?VRAM_POOL_MAP:VRAM_POOL_MODEL);
+        if(fseek(stream,(long)i*1024,SEEK_SET) || fread(pixels,1,sizeof(pixels),stream)!=sizeof(pixels))break;
+        int id;glGenTextures(1,&id);glBindTexture(0,id);
+        if(!tracked_texture(GL_RGB256,32,32,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD,pixels,NULL)){glDeleteTextures(1,&id);continue;}
+        glAssignColorTable(0,i<DETAIL_DOOR_TEXTURES ? game_texture_ids[detail_parent[i]] : weapon_texture_ids[0]);
+        detail_ids[i]=id;detail_uploads++;
+    }
+    fclose(stream);DC_FlushRange(detail_ids,sizeof(detail_ids));
+}
+static const SurfaceDetail *door_detail(unsigned primitive,int mover) {
+    if(current_map)return NULL;
+    const SurfaceDetail *d=surface_detail_find(mover?detail_mover:detail_world,mover?DETAIL_MOVER_COUNT:DETAIL_WORLD_COUNT,primitive);
+    return d && detail_ids[d->patch] ? d : NULL;
+}
+#endif
+
+static void weapon_draw(void) {
+    weapon_polygons=weapon_vertices=0;
+    if (combat.weapon<0 || combat.weapon>1 || !weapon_texture_ids[combat.weapon]) return;
+    const WeaponMesh *mesh=&weapon_meshes[combat.weapon];
+    weapon_polygons=mesh->polygons+2;weapon_vertices=weapon_cost(combat.weapon)+8;
+    if(combat.flash && combat.weapon){weapon_polygons+=2;weapon_vertices+=6;}
+    unsigned animation=(unsigned)combat.animation;
+    if (animation>3) animation=0;
+#ifdef HAVE_DISPERSION_ASSETS
+    weapon_pose();
+#endif
+    m4x4 projection_matrix={{0}};
+    projection_matrix.m[0]=floattof32(1.0f);
+    projection_matrix.m[5]=floattof32(4.0f/3.0f);
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+    if(hud_ready)projection_matrix.m[5]=floattof32(256.0f/HUD_VIEW_HEIGHT);
+#endif
+    /* Compress depth into the nearest 5% so the viewmodel stays in front. */
+    projection_matrix.m[10]=floattof32(.95f-.05f*8.1f/7.9f);
+    projection_matrix.m[11]=-4096;
+    projection_matrix.m[14]=floattof32(-.05f*1.6f/7.9f);
+    glMatrixMode(GL_PROJECTION); glPushMatrix(); glLoadMatrix4x4(&projection_matrix);
+    glMatrixMode(GL_MODELVIEW); glPushMatrix(); glLoadIdentity();
+#ifdef HAVE_CAMPAIGN
+    glTranslate3f32(weapon_bob_x,weapon_bob_y,0);
+#endif
+    if(!combat.weapon && combat.charge_ticks) {
+        static unsigned jitter=1998;int amount=(int)combat.charge_ticks*286/60;
+        jitter=jitter*1664525u+1013904223u;int x=(int)((jitter>>16)&255)*amount/255;
+        jitter=jitter*1664525u+1013904223u;int y=(int)((jitter>>16)&255)*amount/255;
+        jitter=jitter*1664525u+1013904223u;int z=(int)((jitter>>16)&255)*amount/255;
+        glTranslate3f32(x,y,-z);
+    }
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(0,weapon_texture_ids[combat.weapon]);
+    glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(61));
+    unsigned tint=RGB15(31,31,31);
+#ifdef HAVE_CAMPAIGN
+    if(lighting.count)tint=model_light(&view_light,&bsp_scene,&lighting,
+                                      retail_camera.position,campaign.ticks,11);
+    if(flashes.count)tint=flash_model(&flashes,&bsp_scene,retail_camera.position,tint);
+#endif
+    glColor(tint);
+#ifdef HAVE_WEAPON_STRIPS
+    /* Positive counts are oriented strips, negative counts batch leftovers.
+     * Each vertex stores a pose index, skin UV and optional patch UV. */
+    const short *cmd=combat.weapon?mag_model->stream:pistol_stream;
+    const short *end=cmd+(combat.weapon?MAG_WORDS:sizeof(pistol_stream)/sizeof(short));
+    int base=weapon_texture_ids[combat.weapon],bound=base;
+    while(cmd<end){
+        int patch=*cmd++,n=*cmd++;
+        int detail=patch?detail_ids[patch-1]:0;
+        int texture=detail?detail:base;
+        if(texture!=bound){glBindTexture(0,texture);bound=texture;}
+        int stride=patch?5:3,uv=detail?3:1;
+        glBegin(n>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
+        for(int j=abs(n);j;j--,cmd+=stride){
+            const short *p=last_pose[cmd[0]];
+            glTexCoord2t16(cmd[uv],cmd[uv+1]);
+            glVertex3v16(p[0],p[1],p[2]);
+        }
+        glEnd();
+    }
+#else
+    glBegin(GL_TRIANGLES);
+    int weapon_bound=weapon_texture_ids[combat.weapon];
+    for (unsigned at=0;at<mesh->polygons;at++) {
+        unsigned i=at;const short *uv;
+#ifdef HAVE_SURFACE_DETAIL
+        if(!combat.weapon)i=detail_weapon_order[at];
+#endif
+        uv=mesh->uv[i];int texture=weapon_texture_ids[combat.weapon];
+#ifdef HAVE_SURFACE_DETAIL
+        if(!combat.weapon && detail_weapon_patch[i]>=0 && detail_ids[detail_weapon_patch[i]]){texture=detail_ids[detail_weapon_patch[i]];uv=detail_weapon_uv[i];}
+#endif
+        if(texture!=weapon_bound){glEnd();glBindTexture(0,texture);glBegin(GL_TRIANGLES);weapon_bound=texture;}
+        for (int j=0;j<3;j++) {
+#ifdef HAVE_DISPERSION_ASSETS
+        const short *p=last_pose[mesh->triangles[i][j]];
+#else
+        const short *p=mesh->positions[(mesh->muzzle?animation:0)*mesh->vertices+mesh->triangles[i][j]];
+#endif
+        glTexCoord2t16(uv[j*2],uv[j*2+1]);
+        glVertex3v16(p[0],p[1],p[2]);
+    }
+    }
+    glEnd();
+#endif
+    glBindTexture(0,0);
+    if (combat.flash && combat.weapon) {
+        const short *muzzle=mesh->muzzle?mesh->muzzle[animation]:mesh->positions[mag_muzzle_indices[0]];
+        int x=muzzle[0],y=muzzle[1],z=muzzle[2]+32;
+#ifdef HAVE_DISPERSION_ASSETS
+        int sum[3]={0};
+        for(unsigned v=0;v<sizeof(mag_muzzle_indices);v++)for(unsigned axis=0;axis<3;axis++)
+            sum[axis]+=last_pose[mag_muzzle_indices[v]][axis];
+        x=sum[0]/(int)sizeof(mag_muzzle_indices);y=sum[1]/(int)sizeof(mag_muzzle_indices);z=sum[2]/(int)sizeof(mag_muzzle_indices)+32;
+#endif
+        int radius=combat.weapon ? 320 : 500;
+        glColor(combat.weapon ? RGB15(31,25,5) : RGB15(8,24,31));
+        glPolyFmt(POLY_ALPHA(25)|POLY_CULL_NONE|POLY_ID(62));
+        glBegin(GL_TRIANGLES);
+        glVertex3v16(x,y+radius,z); glVertex3v16(x-radius,y-radius/2,z); glVertex3v16(x+radius,y-radius/2,z);
+        glVertex3v16(x,y-radius,z); glVertex3v16(x-radius,y+radius/2,z); glVertex3v16(x+radius,y+radius/2,z);
+        glEnd();
+    }
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+    if(hud_ready){weapon_polygons-=2;weapon_vertices-=8;}
+    else
+#endif
+    {
+        /* Keep the reticle at screen centre during weapon sway and charge. */
+        glLoadIdentity();
+        glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(62));
+        glColor(RGB15(24,31,27));
+        glBegin(GL_QUADS);
+        glVertex3v16(-55,-7,-4096); glVertex3v16(55,-7,-4096); glVertex3v16(55,7,-4096); glVertex3v16(-55,7,-4096);
+        glVertex3v16(-7,-55,-4096); glVertex3v16(7,-55,-4096); glVertex3v16(7,55,-4096); glVertex3v16(-7,55,-4096);
+        glEnd();
+    }
+    glPopMatrix(1);
+    glMatrixMode(GL_PROJECTION); glPopMatrix(1);
+    glMatrixMode(GL_MODELVIEW);
+}
+#if defined(HAVE_AUDIO) && defined(HAVE_CAMPAIGN)
+static mm_sfxhand disp_charge_handle,disp_fly_handle;
+static unsigned disp_fly_started;
+static int disp_fly_loaded,disp_power_loaded=-1;
+static unsigned disp_power_until;
+static mm_sfxhand disp_power_handle;
+static void dispersion_audio(void) {
+    unsigned flags=combat.sound_flags;combat.sound_flags=0;
+    if(disp_power_loaded>=0 && campaign.ticks>=disp_power_until){mmEffectCancel(disp_power_handle);mmUnloadEffect((unsigned)disp_power_loaded);disp_power_loaded=-1;}
+    /* DS Maxmod has no mmEffectActive; refresh the 1.643-second sample. */
+    if(disp_fly_handle && campaign.ticks-disp_fly_started>=96){mmEffectCancel(disp_fly_handle);disp_fly_handle=0;}
+    if((!combat.charge_ticks || combat.weapon!=0 || retail_camera.paused) && disp_charge_handle){mmEffectCancel(disp_charge_handle);disp_charge_handle=0;}
+    if(flags&DISP_SOUND_SELECT)mmEffect(SFX_DISP_SELECT);
+    if(flags&DISP_SOUND_CHARGE)disp_charge_handle=mmEffect(SFX_DISP_CHARGE);
+    if(flags&(DISP_SOUND_PRIMARY|DISP_SOUND_ALT)){
+        mm_sound_effect effect={.id=SFX_DISP_SHOT,.rate=(mm_hword)(flags&DISP_SOUND_PRIMARY ? 1229 : 1024),.handle=0,.volume=255,.panning=128};mmEffectEx(&effect);
+    }
+    const unsigned power_sounds[]={SFX_DISP_POWER1,SFX_DISP_POWER2,SFX_DISP_POWER3,SFX_DISP_POWER4};
+    for(unsigned i=0;i<4;i++)if(flags&(DISP_SOUND_POWER1<<i)){
+        if(disp_power_loaded>=0){mmEffectCancel(disp_power_handle);mmUnloadEffect((unsigned)disp_power_loaded);}
+        disp_power_loaded=(int)power_sounds[i];mmLoadEffect(power_sounds[i]);disp_power_handle=mmEffect(power_sounds[i]);disp_power_until=campaign.ticks+150;
+    }
+    if(campaign.ticks%6 && !flags)return;
+    int volume=0,pan=128;
+    if(!retail_camera.paused)for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){
+        int64_t d=0;int32_t delta[3],f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);
+        for(int j=0;j<3;j++){delta[j]=campaign.projectiles[i].position[j]/65536-retail_camera.position[j];d+=(int64_t)delta[j]*delta[j];}
+        int radius=(int)((int64_t)campaign_player.scale*250/65536),distance=(int)sqrt64((uint64_t)d);if(radius<1 || distance>=radius)continue;
+        int v=218*(radius-distance)/radius;if(v>volume){volume=v;int side=0;for(int j=0;j<3;j++)side+=r[j]*delta[j]/4096;pan=128+(distance?side*96/distance:0);}
+    }
+    if(volume && !disp_fly_handle){if(!disp_fly_loaded){mmLoadEffect(SFX_DISP_FLY);disp_fly_loaded=1;}mm_sound_effect effect={.id=SFX_DISP_FLY,.rate=1024,.handle=0,.volume=(mm_byte)volume,.panning=(mm_byte)pan};disp_fly_handle=mmEffectEx(&effect);disp_fly_started=campaign.ticks;}
+    if(disp_fly_handle){if(!volume){mmEffectCancel(disp_fly_handle);disp_fly_handle=0;}else{mmEffectVolume(disp_fly_handle,(unsigned)volume);mmEffectPanning(disp_fly_handle,(unsigned)pan);}}
+    if(!volume && disp_fly_loaded){mmUnloadEffect(SFX_DISP_FLY);disp_fly_loaded=0;}
+}
+#endif
+#endif
+#ifdef HAVE_BSP
+static int effect_texture,effect_texture_ready;
+static unsigned fx_polygons,fx_vertices,fx_omitted;
+static int fx_reserve(unsigned polys,unsigned vertices){if(fx_polygons+polys>56 || fx_vertices+vertices>224){fx_omitted+=polys;return 0;}fx_polygons+=polys;fx_vertices+=vertices;return 1;}
+static void effects_init(void) {
+    vram_pool_select(VRAM_POOL_EFFECT);
+#if !defined(HAVE_TEXTURES) && !defined(HAVE_WEAPONS)
+    texture_banks_init();
+#endif
+    unsigned char pixels[16*16] __attribute__((aligned(4)));
+    static unsigned short palette[8] __attribute__((aligned(4)));
+    for (int i=0;i<8;i++) palette[i]=RGB15(31,31,31);
+    for (int y=0;y<16;y++) for (int x=0;x<16;x++) {
+        int dx=2*x-15,dy=2*y-15,d=dx*dx+dy*dy;
+        int alpha=d>=225 ? 0 : (225-d)*31/225;
+        pixels[y*16+x]=(unsigned char)(alpha<<3);
+    }
+    glGenTextures(1,&effect_texture);
+    glBindTexture(0,effect_texture);
+    effect_texture_ready=tracked_texture(GL_RGB8_A5,16,16,TEXGEN_TEXCOORD,pixels,NULL) && tracked_palette(8,palette);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(0,0);
+}
+static void effect_quad(const int32_t position[3], int radius, int color) {
+    int32_t f[3],r[3],u[3];
+    scene_axes(&retail_camera,f,r,u);
+    int32_t depth=0;
+    for (int j=0;j<3;j++) depth+=f[j]*(position[j]-retail_camera.position[j])/4096;
+    if (depth<bsp_scene.near_clip) return;
+    if(!fx_reserve(1,4))return;
+    int max_radius=depth/16;
+    if (max_radius<1) max_radius=1;
+    if (radius>max_radius) radius=max_radius;
+    glBindTexture(0,effect_texture_ready ? effect_texture : 0);
+    glColor(color);
+    glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(60));
+    const int signs[4][2]={{-1,-1},{1,-1},{1,1},{-1,1}};
+    glBegin(GL_QUADS);
+    for (int i=0;i<4;i++) {
+        int32_t p[3];
+        for (int j=0;j<3;j++) p[j]=position[j]+(r[j]*signs[i][0]+u[j]*signs[i][1])*radius/4096;
+        glTexCoord2t16(signs[i][0]>0 ? 256 : 0,signs[i][1]>0 ? 0 : 256);
+        glVertex3v16((int16_t)p[0],(int16_t)p[1],(int16_t)p[2]);
+    }
+    glEnd();
+}
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+#include "vortex_effects.h"
+static int explosion_ids[EXPLOSION_FRAMES],blue_ids[BLUE_FRAMES],smoke_ids[SMOKE_FRAMES],smoke_alt_ids[SMOKE_ALT_FRAMES],blast_alt_ids[BLAST_ALT_FRAMES];
+static void sprite_set_init(int ids[8],const unsigned char pixels[][ASSET_TEXTURE_TEXELS],const unsigned short *palette);
+#ifdef HAVE_DISPERSION_ASSETS
+static int disp_bolt_ids[10][2],disp_hit_ids[3][8],disp_power_skin,disp_power_ids[2];
+static uint16_t visible_powerups[16];static unsigned powerup_count,powerup_polygons,powerup_vertices;
+static void dispersion_effects_init(void) {
+    for(unsigned t=0;t<10;t++){glGenTextures(2,disp_bolt_ids[t]);for(unsigned f=0;f<2;f++){glBindTexture(0,disp_bolt_ids[t][f]);tracked_texture(GL_RGB8_A5,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD,disp_fx_pixels[t][f],NULL);if(!f)tracked_palette(8,disp_fx_palettes[t]);else glAssignColorTable(0,disp_bolt_ids[t][0]);}}
+    for(unsigned t=0;t<3;t++)sprite_set_init(disp_hit_ids[t],disp_hit_pixels[t],disp_hit_palettes[t]);
+    vram_pool_select(VRAM_POOL_MODEL);
+    glGenTextures(1,&disp_power_skin);glBindTexture(0,disp_power_skin);tracked_texture(GL_RGB256,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,TEXGEN_TEXCOORD,disp_power_pixels,NULL);tracked_palette(256,disp_power_palette);
+    vram_pool_select(VRAM_POOL_EFFECT);
+    glGenTextures(2,disp_power_ids);for(unsigned f=0;f<2;f++){glBindTexture(0,disp_power_ids[f]);tracked_texture(GL_RGB8_A5,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,TEXGEN_TEXCOORD,disp_power_glow[f],NULL);if(!f)tracked_palette(8,disp_power_glow_palette);else glAssignColorTable(0,disp_power_ids[0]);}
+}
+static void powerups_visibility(unsigned budget,unsigned vertices) {
+    powerup_count=powerup_polygons=powerup_vertices=0;int32_t f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);
+    for(unsigned i=0;i<loaded_map.actor_count && powerup_count<16;i++)if(loaded_map.actors[i].type==ACTOR_WEAPON_POWERUP && campaign.states[i].enabled && !campaign.states[i].used) {
+        int depth=0,side=0,vertical=0;for(int j=0;j<3;j++){int d=campaign.states[i].position[j]-retail_camera.position[j];depth+=f[j]*d;side+=r[j]*d;vertical+=u[j]*d;}
+        int margin=80*loaded_map.unit_scale_q16/65536*4096;
+        if(RENDER_CPU_CULL && (depth+margin<bsp_scene.near_clip*4096 || depth-margin>bsp_scene.far_clip*4096 || abs(side)>depth+margin || abs(vertical)>depth+margin))continue;
+        if(powerup_polygons+DISP_POWER_POLYGONS>budget || powerup_vertices+power_stream.vertices>vertices)continue;
+        visible_powerups[powerup_count++]=(uint16_t)i;powerup_polygons+=DISP_POWER_POLYGONS;powerup_vertices+=power_stream.vertices;
+    }
+}
+static void powerups_draw(void) {
+    for(unsigned n=0;n<powerup_count;n++) {
+        unsigned actor=visible_powerups[n],frame=(campaign.ticks/5)%20;const int32_t *position=campaign.states[actor].position;int last=-1;
+        glEnable(GL_TEXTURE_2D);glColor(RGB15(31,31,31));
+        const unsigned short *cmd=power_stream.data,*end=cmd+power_stream.words;
+        const short (*points)[3]=disp_power_points+frame*DISP_POWER_VERTICES;
+        while(cmd<end){
+            int material=*cmd++>>4,count=(int16_t)*cmd++;
+            if(material!=last){
+                last=material;
+                glBindTexture(0,material?disp_power_skin:disp_power_ids[(campaign.ticks/6)%2]);
+                glTexParameter(0,TEXGEN_TEXCOORD);
+                glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(material?0:22));
+            }
+            glBegin(count>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
+            for(int j=abs(count);j;j--,cmd+=3){
+                const short *p=points[cmd[0]];
+                glTexCoord2t16((int16_t)cmd[1],(int16_t)cmd[2]);
+                glVertex3v16(position[0]+(int)((int64_t)p[0]*loaded_map.unit_scale_q16/(64*65536)),
+                             position[1]+(int)((int64_t)p[2]*loaded_map.unit_scale_q16/(64*65536)),
+                             position[2]-(int)((int64_t)p[1]*loaded_map.unit_scale_q16/(64*65536)));
+            }
+            glEnd();
+        }
+    }
+}
+#endif
+static void sprite_set_init(int ids[8],const unsigned char pixels[][ASSET_TEXTURE_TEXELS],const unsigned short *palette) {
+    glGenTextures(8,ids);
+    for(int i=0;i<8;i++){glBindTexture(0,ids[i]);tracked_texture(GL_RGB8_A5,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,TEXGEN_TEXCOORD,pixels[i],NULL);if(!i)tracked_palette(8,palette);else glAssignColorTable(0,ids[0]);}
+}
+static void sprite_file_init(int *ids,int frames,FILE *stream,unsigned offset,const unsigned short *palette) {
+    unsigned char pixels[ASSET_TEXTURE_TEXELS] __attribute__((aligned(4)));
+    if(fseek(stream,(long)offset,SEEK_SET)){textures_ready=0;return;}
+    glGenTextures(frames,ids);
+    for(int i=0;i<frames;i++){
+        if(fread(pixels,1,sizeof(pixels),stream)!=sizeof(pixels)){textures_ready=0;break;}
+        glBindTexture(0,ids[i]);tracked_texture(GL_RGB8_A5,ASSET_TEXTURE_SIZE,ASSET_TEXTURE_SIZE,TEXGEN_TEXCOORD,pixels,NULL);
+        if(!i)tracked_palette(8,palette);else glAssignColorTable(0,ids[0]);
+    }
+}
+static void world_effects_init(void) {
+    vram_pool_select(VRAM_POOL_EFFECT);
+    FILE *stream=fopen("nitro:/textures/effects.bin","rb");
+    if(stream){sprite_file_init(explosion_ids,EXPLOSION_FRAMES,stream,EXPLOSION_TEXTURE_OFFSET,explosion_palette);sprite_file_init(blue_ids,BLUE_FRAMES,stream,BLUE_TEXTURE_OFFSET,blue_palette);sprite_file_init(smoke_ids,SMOKE_FRAMES,stream,SMOKE_TEXTURE_OFFSET,smoke_palette);
+        sprite_file_init(smoke_alt_ids,SMOKE_ALT_FRAMES,stream,SMOKE_ALT_TEXTURE_OFFSET,smoke_alt_palette);
+        sprite_file_init(blast_alt_ids,BLAST_ALT_FRAMES,stream,BLAST_ALT_TEXTURE_OFFSET,blast_alt_palette);fclose(stream);}
+    else textures_ready=0;
+#ifdef HAVE_DISPERSION_ASSETS
+    dispersion_effects_init();
+#endif
+}
+/* DS fog is applied after blending. A translucent polygon without
+ * POLY_FOG clears the destination fog bit even at near-zero coverage. */
+static void sprite_quad(const int32_t p[3],int radius,int texture,int alpha,unsigned polygon_id,int color,int size,unsigned fog) {
+    int32_t f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);int depth=0;
+    for(int j=0;j<3;j++)depth+=f[j]*(p[j]-retail_camera.position[j])/4096;
+    if(depth<bsp_scene.near_clip || depth>bsp_scene.far_clip)return;
+    if(!fx_reserve(1,4))return;
+    glEnable(GL_TEXTURE_2D);glBindTexture(0,texture);glColor(color);glPolyFmt(fog|POLY_ALPHA(alpha)|POLY_CULL_NONE|POLY_ID(polygon_id));
+    const int signs[4][2]={{-1,-1},{1,-1},{1,1},{-1,1}};glBegin(GL_QUADS);
+    for(int k=0;k<4;k++){int32_t q[3];for(int j=0;j<3;j++)q[j]=p[j]+(r[j]*signs[k][0]+u[j]*signs[k][1])*radius/4096;glTexCoord2t16(signs[k][0]>0?size*16:0,signs[k][1]>0?0:size*16);glVertex3v16((int16_t)q[0],(int16_t)q[1],(int16_t)q[2]);}glEnd();
+}
+static void colored_sprite(const int32_t p[3],int radius,int texture,int alpha,unsigned polygon_id,int color){
+    sprite_quad(p,radius,texture,alpha,polygon_id,color,ASSET_TEXTURE_SIZE,object_fog(p));
+}
+static void world_sprite(const int32_t p[3],int radius,int texture,int alpha,unsigned polygon_id) {
+    colored_sprite(p,radius,texture,alpha,polygon_id,RGB15(31,31,31));
+}
+static void world_effects_draw(void) {
+#ifdef HAVE_DISPERSION_ASSETS
+    /* Protect projectile silhouettes before admitting trail LOD sprites. */
+    for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){
+        const CampaignProjectile *bolt=&campaign.projectiles[i];unsigned stage=(bolt->charged>>1)&7;if(stage>4)stage=0;
+        int32_t p[3];for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
+        SceneCamera direction={.yaw=(int)(atan2((double)bolt->velocity[0],(double)-bolt->velocity[2])*5215.189175),.pitch=(int)(atan2((double)bolt->velocity[1],hypot((double)bolt->velocity[0],(double)bolt->velocity[2]))*5215.189175)};
+        int32_t f[3],r[3],u[3];scene_axes(&direction,f,r,u);unsigned scale=(bolt->charged>>8)&1023;if(!scale)scale=205;
+        int full=fx_polygons+DISP_BOLT_POLYGONS<=56 && fx_vertices+DISP_BOLT_POLYGONS*3<=224;
+        glEnable(GL_TEXTURE_2D);glColor(RGB15(31,31,31));glPolyFmt(object_fog(p)|POLY_ALPHA(28)|POLY_CULL_NONE|POLY_ID(20));
+        for(unsigned t=0;t<DISP_BOLT_POLYGONS;t++){
+            if(!full && disp_bolt_material[t])continue;
+            if(!fx_reserve(1,3))break;
+            glBindTexture(0,disp_bolt_ids[stage*2+disp_bolt_material[t]][(campaign.ticks/6)%2]);glTexParameter(0,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD);glBegin(GL_TRIANGLES);
+            for(int v=0;v<3;v++){const short *a=disp_bolt_points[disp_bolt_triangles[t][v]];int32_t q[3];for(int j=0;j<3;j++)q[j]=p[j]+(int)(((int64_t)f[j]*a[0]+(int64_t)r[j]*a[1]+(int64_t)u[j]*a[2])*loaded_map.unit_scale_q16*scale/(4096LL*64*65536*256));glTexCoord2t16(disp_bolt_uv[t][v*2],disp_bolt_uv[t][v*2+1]);glVertex3v16(q[0],q[1],q[2]);}glEnd();
+        }
+    }
+#endif
+    for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<32;i++){
+        const CampaignEffect *e=&campaign.effects[i];if(!e->life)continue;
+        if(!!(e->kind&0x10000)!=pass)continue;
+        int32_t p[3];memcpy(p,e->position,sizeof(p));int radius=(int)((int64_t)loaded_map.unit_scale_q16*e->size*24/(65536*256));
+#ifdef HAVE_DISPERSION_ASSETS
+        if(e->kind&0x10000) {
+            unsigned stage=(e->kind>>8)&7;if(stage>4)stage=0;unsigned age=15-e->life,phase=age*27*4096/600;
+            unsigned samples=fx_polygons+4<=56 ? 4 : 1;
+            for(unsigned k=0;k<samples;k++){
+                unsigned vertex=k*DISP_SPARK_VERTICES/4;const short *a=disp_spark_points[vertex],*b=disp_spark_points[DISP_SPARK_VERTICES+vertex];int32_t q[3];int local[3];for(int j=0;j<3;j++)local[j]=a[j]+(b[j]-a[j])*(int)phase/4096;
+                int angle=(e->kind>>17)&32767,cs=cosLerp(angle),sn=sinLerp(angle);int x=(local[0]*cs-local[2]*sn)/4096,z=(local[0]*sn+local[2]*cs)/4096;
+                q[0]=p[0]+(int)((int64_t)x*e->size*loaded_map.unit_scale_q16/(256LL*256*65536));q[1]=p[1]+(int)((int64_t)z*e->size*loaded_map.unit_scale_q16/(256LL*256*65536));q[2]=p[2]-(int)((int64_t)local[1]*e->size*loaded_map.unit_scale_q16/(256LL*256*65536));
+                world_sprite(q,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),disp_bolt_ids[stage*2][(campaign.ticks/6)%2],(int)e->life*26/15,21);
+            }continue;
+        }
+        if((e->kind&255)==ACTOR_DISPERSION) {
+            unsigned stage=(e->kind>>8)&7,frame=(24-e->life)/3;if(frame>7)continue;int texture=stage ? disp_hit_ids[stage==1?0:stage==2?1:2][frame] : blue_ids[(24-e->life)*BLUE_FRAMES/24];
+            world_sprite(p,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),texture,28,24+i);continue;
+        }
+#endif
+        if(e->kind==FX_RING) {
+            /* A flat expanding octagon stays on the surface as the eye turns. */
+            static const int circle[9][2]={{256,0},{181,181},{0,256},{-181,181},{-256,0},{-181,-181},{0,-256},{181,-181},{256,0}};
+            if(!fx_reserve(8,32))continue;
+            int outer=(int)((int64_t)(30-e->life)*loaded_map.unit_scale_q16/65536);
+            glBindTexture(0,0);glColor(RGB15(18,23,26));glPolyFmt(POLY_ALPHA(e->life/2+1)|POLY_CULL_NONE|POLY_ID(24+i));
+            glBegin(GL_QUADS);
+            for(unsigned n=0;n<8;n++)for(unsigned k=0;k<4;k++){
+                const int *dir=circle[n+(k==1 || k==2)];int r=k<2?outer:outer*4/5;
+                glVertex3v16(p[0]+dir[0]*r/256,p[1],p[2]+dir[1]*r/256);
+            }
+            glEnd();
+        } else if(e->kind==ACTOR_SMOKE || e->kind==FX_BLACK_SMOKE || e->kind==FX_SMOKE_ALT) {
+            unsigned age=90-e->life,frame=age*(e->kind==ACTOR_SMOKE?SMOKE_FRAMES:SMOKE_ALT_FRAMES)/90;
+            p[1]+=(int)((int64_t)age*loaded_map.unit_scale_q16*75/(65536*60));
+            colored_sprite(p,radius*(int)(60+age)/100,(e->kind==ACTOR_SMOKE?smoke_ids:smoke_alt_ids)[frame],
+                (int)(e->life*(e->kind==FX_BLACK_SMOKE?24:20)/90)+1,24+i,e->kind==FX_BLACK_SMOKE?RGB15(5,5,5):RGB15(31,31,31));
+        } else {
+            unsigned age=(e->kind==FX_BLAST_CHILD?24:42)-e->life,frame=age/3;
+            if(frame<8){
+                int size=radius*(int)(age<6?28+age*4:52-(age-6))/40;
+                int alpha=age<=12?31:30-(int)(age-12)*2;
+                int texture=(e->kind==FX_BLAST_ALT || e->kind==FX_BLAST_CHILD?blast_alt_ids:explosion_ids)[frame];
+                /* With alpha 31, only fully opaque A5 texels update depth.
+                 * Keep translucent fringes on the destination fog depth. */
+                world_sprite(p,size,texture,alpha,24+i);
+            }
+        }
+    }
+#ifndef HAVE_DISPERSION_ASSETS
+    for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){int32_t p[3];for(int j=0;j<3;j++)p[j]=campaign.projectiles[i].position[j]/65536;effect_quad(p,(int)((int64_t)loaded_map.unit_scale_q16*5/65536),RGB15(7,23,31));}
+#endif
+}
+#endif
+static void effects_draw(void) {
+    if (combat.impact_life && (combat.weapon || !combat.beam_life)) {
+        int32_t position[3];
+        for (int j=0;j<3;j++) position[j]=combat.impact.position[j]+combat.impact.normal[j]*bsp_scene.step/16384;
+        int life=combat.impact_life;
+        int color=combat.weapon ? RGB15(31*life/18,20*life/18,3*life/18) : RGB15(6*life/18,22*life/18,31*life/18);
+        effect_quad(position,bsp_scene.step*(life/6+1),color);
+    }
+    if (!combat.weapon && combat.beam_life) {
+        int32_t position[3];
+        for (int j=0;j<3;j++) position[j]=combat.origin[j]+(combat.end[j]-combat.origin[j])*(9-combat.beam_life)/9;
+        effect_quad(position,bsp_scene.step*3,RGB15(7,23,31));
+    }
+}
+#endif
+
+static void vertex(float x, float y, float z) {
+    glVertex3v16(floattov16(x-6),floattov16(y),floattov16(z-6));
+}
+static void quad(float x, float z, int side, int color) {
+    glColor(color);
+    glBegin(GL_QUADS);
+    if (side==0) {
+        vertex(x,0,z); vertex(x+1,0,z); vertex(x+1,1.6f,z); vertex(x,1.6f,z);
+    } else if (side==1) {
+        vertex(x,0,z+1); vertex(x+1,0,z+1); vertex(x+1,1.6f,z+1); vertex(x,1.6f,z+1);
+    } else if (side==2) {
+        vertex(x,0,z); vertex(x,0,z+1); vertex(x,1.6f,z+1); vertex(x,1.6f,z);
+    } else {
+        vertex(x+1,0,z); vertex(x+1,0,z+1); vertex(x+1,1.6f,z+1); vertex(x+1,1.6f,z);
+    }
+    glEnd();
+}
+static void render(const World *w) {
+    glBindTexture(0,0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    gluLookAt(w->x-6,.65f,w->z-6,
+              w->x-6+sinf(w->yaw)*cosf(w->pitch),.65f+sinf(w->pitch),
+              w->z-6-cosf(w->yaw)*cosf(w->pitch),0,1,0);
+    glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE);
+    for (int z=0;z<MAP_SIZE;z++) for (int x=0;x<MAP_SIZE;x++) {
+        if (!world_solid(x,z)) {
+            glColor((x+z)&1 ? RGB15(5,8,9) : RGB15(7,10,11));
+            glBegin(GL_QUADS);
+            vertex(x,0,z); vertex(x+1,0,z); vertex(x+1,0,z+1); vertex(x,0,z+1);
+            glEnd();
+            continue;
+        }
+        int tint=((x+z)&1)*3;
+        if (!world_solid(x,z-1)) quad(x,z,0,RGB15(12+tint,15+tint,18+tint));
+        if (!world_solid(x,z+1)) quad(x,z,1,RGB15(10+tint,13+tint,16+tint));
+        if (!world_solid(x-1,z)) quad(x,z,2,RGB15(8+tint,11+tint,14+tint));
+        if (!world_solid(x+1,z)) quad(x,z,3,RGB15(9+tint,12+tint,15+tint));
+    }
+    for (int i=0;i<BEACONS;i++) if (!(w->collected & (1u<<i))) {
+        float x=beacons[i].x,z=beacons[i].z;
+        glColor(RGB15(5,31,23));
+        glBegin(GL_TRIANGLES);
+        vertex(x-.2f,.25f,z); vertex(x+.2f,.25f,z); vertex(x,1.1f,z);
+        vertex(x,.25f,z-.2f); vertex(x,.25f,z+.2f); vertex(x,1.1f,z);
+        glEnd();
+    }
+    glFlush(0);
+}
+static void hud(const World *w) {
+    printf("\x1b[0;0HUNREAL DS / PLATFORM PROTOTYPE\n");
+    printf("Original level - no Unreal data\n\n");
+    for (int z=0;z<MAP_SIZE;z++) {
+        for (int x=0;x<MAP_SIZE;x++) {
+            char c=level[z][x];
+            for (int i=0;i<BEACONS;i++)
+                if (!(w->collected&(1u<<i)) && (int)beacons[i].x==x && (int)beacons[i].z==z) c='*';
+            if (x==(int)w->x && z==(int)w->z) c='@';
+            putchar(c);
+        }
+        putchar('\n');
+    }
+    int n=!!(w->collected&1)+!!(w->collected&2)+!!(w->collected&4);
+    printf("\nSignals %d/3. Return to spawn.\n",n);
+    printf("D-pad move   L/R turn\nTouch drag aim   START pause\nSELECT restart   A tables\nX: retail BSP viewer\n");
+    printf("%-30s",w->won ? "COMPLETE! SELECT to restart" : w->paused ? "PAUSED" : "Explore the test chamber");
+}
+static void package_hud(void) {
+    printf("\x1b[0;0HUE200 PACKAGE READER\n\n");
+#ifdef HAVE_PACKAGE
+    if (!package_valid) { printf("Package failed validation.\n"); return; }
+    printf("Version: %u\nNames: %u\nImports: %u\nExports: %u\n\n",
+           (unsigned)loaded_package.version,(unsigned)loaded_package.names,
+           (unsigned)loaded_package.imports,(unsigned)loaded_package.exports);
+    unsigned n=loaded_package.exports<12 ? loaded_package.exports : 12;
+    for (unsigned i=0;i<n;i++) {
+        PackageExport e;
+        if (package_export(&loaded_package,i,&e))
+            printf("%2u %.24s\n",i+1,package_name(&loaded_package,(uint32_t)e.name));
+    }
+#else
+    printf("No package embedded.\nUse tools/embed_package.py\nand rebuild.\n");
+#endif
+    printf("\nTables only; no BSP/VM yet.\nA: return to map\n");
+}
+#ifdef HAVE_CAMPAIGN
+#include "mover_strips.h"
+static uint16_t visible_movers[128];
+static MoverCost mover_cost[128];
+static uint8_t *mover_commands;
+static unsigned mover_points;
+static void index_movers(void) {
+    unsigned end=0;
+    int ordered=1;
+    for(unsigned i=0;i<loaded_map.mover_count;i++){
+        const MoverDef *m=&loaded_map.movers[i];
+        if(m->first<end)ordered=0;
+        end=m->first+m->count;
+    }
+    /* Overlapping ranges or allocation failure use ordinary triangles. */
+    if(ordered)mover_commands=calloc(loaded_map.mover_triangle_count,1);
+    for(unsigned i=0;i<loaded_map.mover_count;i++){
+        const MoverDef *m=&loaded_map.movers[i];
+        mover_cost[i]=mover_render_plan(loaded_map.mover_triangles+m->first,m,
+            mover_commands?mover_commands+m->first:NULL,!current_map);
+    }
+}
+static unsigned visible_mover_count,mover_drawn,mover_omitted;
+#ifdef HAVE_WORLD_EFFECTS
+#include "vortex_glows.h"
+#endif
+static volatile unsigned submitted_geometry,render_epoch;
+static volatile unsigned submitted_vertices,world_source_triangles,world_omitted_triangles;
+static RENDER_HOT void mover_visibility(void) {
+    int vertical_limit=scene_vertical_tangent();
+    int32_t f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);
+    int depths[128];visible_mover_count=0;mover_points=0;mover_drawn=0;mover_omitted=0;
+    for(unsigned i=0;i<loaded_map.mover_count;i++) {
+        const SceneBounds *b=&campaign.movers.states[i].bounds;
+        int32_t center[3],extent[3];
+        for(int j=0;j<3;j++){center[j]=(b->low[j]+b->high[j])/2-retail_camera.position[j];extent[j]=(b->high[j]-b->low[j]+1)/2;}
+        int depth=0,side=0,vertical=0,rd=0,rs=0,ru=0;
+        for(int j=0;j<3;j++){depth+=f[j]*center[j];side+=r[j]*center[j];vertical+=u[j]*center[j];rd+=abs(f[j])*extent[j];rs+=abs(r[j])*extent[j];ru+=abs(u[j])*extent[j];}
+        if(RENDER_CPU_CULL && (depth+rd<bsp_scene.near_clip*4096 || depth-rd>bsp_scene.far_clip*4096 ||
+           (int64_t)(abs(side)-rs)*4096>(int64_t)(depth+rd)*3825 ||
+           (int64_t)(abs(vertical)-ru)*4096>(int64_t)(depth+rd)*vertical_limit))continue;
+        unsigned at=visible_mover_count++;
+        while(at && depths[at-1]>depth){depths[at]=depths[at-1];visible_movers[at]=visible_movers[at-1];at--;}
+        depths[at]=depth;visible_movers[at]=(uint16_t)i;
+    }
+    unsigned kept=0;
+    for(unsigned j=0;j<visible_mover_count;j++) {
+        MoverCost cost=mover_cost[visible_movers[j]];
+        unsigned count=cost.faces;
+        if(!count)continue;
+        if(mover_drawn+count>690){mover_omitted+=count;continue;}
+        mover_points+=cost.vertices;mover_drawn+=count;visible_movers[kept++]=visible_movers[j];
+    }
+    unsigned weapon_polygons=0,weapon_points=0;
+#ifdef HAVE_WEAPONS
+    if(combat.weapon>=0 && combat.weapon<2){
+        weapon_polygons=weapon_meshes[combat.weapon].polygons;
+        weapon_points=weapon_cost(combat.weapon);
+    }
+#endif
+    visible_mover_count=kept;
+    /* The effect pass always reserves muzzle/reticle space. Give its unused
+     * slots back to world and models on quiet frames. No simulation tick
+     * occurs between this reservation and the effect/debris draw. */
+    int fx_active=combat.impact_life || combat.beam_life;
+    for(unsigned i=0;i<32 && !fx_active;i++)fx_active=campaign.effects[i].life!=0;
+    for(unsigned i=0;i<12 && !fx_active;i++)fx_active=campaign.projectiles[i].life!=0;
+    unsigned debris=0,debris_vertices=0;
+#ifdef HAVE_DEBRIS
+    debris_visibility(f,r,u);
+    debris=debris_drawn;debris_vertices=debris_points;
+#endif
+    unsigned triangles=debris+weapon_polygons+mover_drawn;
+    /* Leave room for the complete halo pass even when a quiet frame fills
+     * the vertex list. The active-effects reservation already covers them. */
+    unsigned coronas=0;
+#ifdef HAVE_WORLD_EFFECTS
+    if(!current_map && glow_textures[0] && glow_textures[1])coronas=GLOW_LIMIT;
+#endif
+    bsp_scene.draw_limit=SCENE_DRAW_LIMIT-triangles-(fx_active?56:4+coronas);
+    bsp_scene.draw_vertex_limit=SCENE_VERTEX_LIMIT-debris_vertices-mover_points-weapon_points-(fx_active?224:14+4*coronas);
+
+}
+#ifdef HAVE_SURFACE_DETAIL
+/* Keep cropped-material binding work out of the ordinary world hot loop. */
+static RENDER_HOT void detail_world_draw(unsigned world_fog,unsigned batch,const uint16_t *order,unsigned start,unsigned end) {
+    unsigned first=order[start];int base=game_texture_for(batch/8,0),bound=-1;
+    glPolyFmt(world_fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(bsp_scene.flags[first]&8?1+bsp_scene.materials[first]%15:0));
+    for(unsigned at=start;at<end;at++){
+        unsigned i=order[at];const SurfaceDetail *d=!current_map && detail_door_material[batch/8]?door_detail(i,0):NULL;
+        int texture=d?detail_ids[d->patch]:base;
+        if(texture!=bound){if(bound>=0)glEnd();glBindTexture(0,texture);glTexParameter(0,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD|(batch&2?GL_TEXTURE_COLOR0_TRANSPARENT:0));glBegin(batch&1?GL_QUADS:GL_TRIANGLES);bound=texture;}
+        int speed=world_pan_materials[batch/8]?scene_pan_speed(&bsp_scene,i):0;int pan=speed?(int)(((campaign.ticks%61440)*(unsigned)speed/60)%512):0;
+        const short *uv=d?d->uv:bsp_scene.uv[i];
+        for(int v=0;v<3;v++){glColor(illuminated_corner(i,v,bsp_scene.triangles[i]+3*v,0));glTexCoord2t16(uv[v*2],uv[v*2+1]+pan);glVertex3v16(bsp_scene.triangles[i][v*3],bsp_scene.triangles[i][v*3+1],bsp_scene.triangles[i][v*3+2]);}
+        if(batch&1){int16_t q[5];scene_fourth(&bsp_scene,i,q);glColor(illuminated_corner(i,3,q,0));glTexCoord2t16(d?d->uv[6]:q[3],(d?d->uv[7]:q[4])+pan);glVertex3v16(q[0],q[1],q[2]);}
+    }
+    if(bound>=0)glEnd();
+}
+#endif
+static RENDER_HOT void movers_draw(void) {
+    glEnable(GL_TEXTURE_2D);glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE);
+    int last=-1,last_id=-1,mode=-1;
+    unsigned last_fog=0,last_color=~0u;
+    for(unsigned j=0;j<visible_mover_count;j++) {
+        unsigned index=visible_movers[j];
+        const SceneBounds *b=&campaign.movers.states[index].bounds;
+        int32_t center[3];
+        for(int k=0;k<3;k++)center[k]=(b->low[k]+b->high[k])/2;
+        unsigned fog=object_fog(center);
+        unsigned tint=0;
+        if(mover_lights && mover_lights[index].probe.state!=PROBE_EMPTY)
+            tint=mover_light(&mover_lights[index],&bsp_scene,&lighting,&flashes,
+                             &campaign.movers.states[index],center,campaign.ticks);
+        const MoverDef *d=&loaded_map.movers[visible_movers[j]];
+        for(unsigned k=d->first;k<(unsigned)d->first+d->count;k++) {
+            const MoverTriangle *t=&loaded_map.mover_triangles[k];if(t->flags&2)continue;
+            const short *uv=t->uv;int texture=game_texture_for(t->material,0);
+#ifdef HAVE_SURFACE_DETAIL
+            const SurfaceDetail *detail=detail_door_material[t->material]?door_detail(k,1):NULL;
+            if(detail){texture=detail_ids[detail->patch];uv=detail->uv;}
+#endif
+            int key=texture*2+!!(t->flags&4);
+            int id=t->flags&8 ? 1+t->material%15 : 0;
+            unsigned cmd=mover_commands?mover_commands[k]:0;
+            if(cmd>=4 && cmd<MOVER_QUAD){
+                unsigned a=cmd-4;
+                const short *v=campaign.movers.triangles[k]+3*a;
+                glTexCoord2t16(uv[2*a],uv[2*a+1]);glVertex3v16(v[0],v[1],v[2]);
+                continue;
+            }
+            int next=cmd&MOVER_QUAD?GL_QUADS:cmd?GL_TRIANGLE_STRIP:GL_TRIANGLES;
+            if(next!=mode || next==GL_TRIANGLE_STRIP || key!=last || id!=last_id || fog!=last_fog){
+                if(last>=0)glEnd();
+                if(key!=last){
+                    glBindTexture(0,texture);
+                    glTexParameter(0,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD|
+                                     (t->flags&4 ? GL_TEXTURE_COLOR0_TRANSPARENT : 0));
+                    last=key;
+                }
+                last_fog=fog;
+                glPolyFmt(fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(id));
+                mode=next;
+                glBegin(mode);last_id=id;
+            }
+            /* Glass and arcs are translucent. Vortex material 98 is
+             * the animated sonar display, also self-illuminated. */
+            unsigned color=tint && mover_lit_face(t)?tint:t->color;
+            if(color!=last_color){glColor(color);last_color=color;}
+            const short *v=campaign.movers.triangles[k];
+            if(cmd&MOVER_QUAD){
+                unsigned start=(cmd&~MOVER_QUAD)-1,append=mover_commands[k+1]-4;
+                for(unsigned n=0;n<4;n++){
+                    unsigned a=n==1?append:mover_quad_corner(start,n);
+                    const short *p=(n==1?campaign.movers.triangles[k+1]:v)+3*a;
+                    const short *tex=(n==1?t[1].uv:uv)+2*a;
+                    glTexCoord2t16(tex[0],tex[1]);glVertex3v16(p[0],p[1],p[2]);
+                }
+                k++;
+                continue;
+            }
+            unsigned a=cmd?cmd-1:0;
+            for(int n=0;n<3;n++){
+                glTexCoord2t16(uv[2*a],uv[2*a+1]);glVertex3v16(v[3*a],v[3*a+1],v[3*a+2]);
+                if(++a==3)a=0;
+            }
+        }
+    }
+    if(last>=0)glEnd();
+}
+
+#endif
+#if defined(HAVE_BSP) && defined(HAVE_TEXTURES)
+/* Compute each key once. Counting backwards from cumulative ends keeps
+ * the original front-to-back order within each material. The next frame
+ * can reuse both the ranges and the dense list of non-empty batches. */
+static uint16_t sorted_triangles[SCENE_DRAW_LIMIT];
+#ifdef HAVE_CAMPAIGN
+#include "world_strips.h"
+static uint8_t *world_links;
+static uint16_t *wide_links;
+static uint8_t sorted_links[SCENE_DRAW_LIMIT];
+#endif
+#if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS)
+/* Stable partition only dense views. Use the same scratch buffer as the
+ * material sort. Never sacrifice a sampled face for an off-screen model. */
+static RENDER_HOT unsigned prioritize_world(unsigned count,const uint8_t *bits){
+    if(!bits || count<500)return count;
+    unsigned protected=0,spare=0;
+    for(unsigned j=0;j<count;j++){
+        unsigned i=visible_triangles[j];
+        if(bits[520+(i>>3)]&(1u<<(i&7)))visible_triangles[protected++]=i;
+        else sorted_triangles[spare++]=i;
+    }
+    memcpy(visible_triangles+protected,sorted_triangles,spare*sizeof(uint16_t));
+    return protected;
+}
+#endif
+/* The DS fog enable bit is latched at glBegin. A texture used in both
+ * rooms needs separate batches, including masked, panning and door faces. */
+enum { MATERIAL_BATCHES=GAME_TEXTURE_COUNT*8 };
+static uint16_t batch_indices[MATERIAL_BATCHES*2];
+static RENDER_HOT unsigned sort_world(unsigned count,uint16_t *offsets) {
+    static uint16_t keys[SCENE_DRAW_LIMIT];
+    unsigned size=MATERIAL_BATCHES;
+#ifdef HAVE_CAMPAIGN
+    const uint8_t (*shaft)[2]=fog_zone==FOG_SHAFT?bsp_scene.triangle_zones:NULL;
+    if(shaft)size*=2;
+#endif
+    memset(offsets,0,size*sizeof(*offsets));
+    for(unsigned j=0;j<count;j++){
+        unsigned i=visible_triangles[j],f=bsp_scene.flags[i];
+        unsigned key=bsp_scene.materials[i]*8+((f>>5)&4)+((f>>1)&2)+((f>>4)&1);
+#ifdef HAVE_CAMPAIGN
+        if(shaft && shaft_face(shaft[i]))key+=MATERIAL_BATCHES;
+#endif
+        keys[j]=(uint16_t)key;
+        offsets[key]++;
+    }
+    unsigned sum=0,batches=0;
+    for(unsigned i=0;i<size;i++){
+        unsigned n=offsets[i];
+        if(n)batch_indices[batches++]=(uint16_t)i;
+        offsets[i]=(uint16_t)(sum+=n);
+    }
+    offsets[size]=(uint16_t)sum;
+    while(count){
+        --count;
+        unsigned at=--offsets[keys[count]],id=visible_triangles[count];
+        sorted_triangles[at]=id;
+#ifdef HAVE_CAMPAIGN
+        /* Reverse counting sort has already placed the next face in this
+         * batch. Never read a neighbor beyond this batch on the draw path. */
+        unsigned link=0;
+        if(world_links && at+1<SCENE_DRAW_LIMIT){
+            unsigned next=sorted_triangles[at+1];
+            unsigned lower=id<next?id:next;
+            unsigned code=strip_lookup(world_links,wide_links,lower);
+            if(code)link=strip_sorted(id,next,code,code);
+        }
+        sorted_links[at]=link;
+#endif
+    }
+    return batches;
+}
+#ifdef HAVE_CAMPAIGN
+/* Each validated .uds UV triplet is 4-byte aligned (12 bytes per face).
+ * Loading the packed Q12.4 pair avoids two halfword loads and a shift. */
+static inline uint32_t packed_uv(const int16_t *uv) {
+    uint32_t pair;
+    __builtin_memcpy(&pair,__builtin_assume_aligned(uv,4),sizeof(pair));
+    return pair;
+}
+/* Index sparse fourth vertices by blocks of 16 primitives. A block has
+ * at most 16 entries, so linear search is short and stays local. */
+static uint16_t quad_block[4096];
+static void index_quads(void) {
+    unsigned at=0;
+    for(unsigned i=0;i<bsp_scene.triangle_count;i+=16){
+        while(at<bsp_scene.quad_count && bsp_scene.quads[at].primitive<i)at++;
+        quad_block[i>>4]=(uint16_t)at;
+    }
+}
+/* Small per-submission cache in ARM9 local RAM. Offset collisions only
+ * evict a result, since the high half stores the entire corner tag. */
+static DTCM_DATA uint32_t corner_cache[256];
+static inline unsigned gradient_color(unsigned tag) {
+    if(!(tag&32768))return tag;
+    uint32_t cached=corner_cache[tag&255];
+    if((cached>>16)==tag)return cached&32767;
+    unsigned color=light_color(&lighting,tag);
+    corner_cache[tag&255]=(tag<<16)|color;
+    return color;
+}
+
+/* Keep static gradients out of the animated light cache. Specialize
+ * the UV layout at the caller so the first three vertices need no
+ * per-vertex texture-size tests or calls for baked colours. */
+static inline __attribute__((always_inline)) unsigned draw_gradient(
+    unsigned i,unsigned color,int half_uv,int quads,unsigned last) {
+    const uint16_t *tags=lighting.corners+(color&32767);
+    const int16_t *p=bsp_scene.triangles[i],*uv=bsp_scene.uv[i];
+    unsigned colors[3]={tags[0],tags[1],tags[2]};
+    if((colors[0]|colors[1]|colors[2])&32768){
+        for(int v=0;v<3;v++)colors[v]=gradient_color(colors[v]);
+    }
+    #pragma GCC unroll 3
+    for(int v=0;v<3;v++,p+=3,uv+=2){
+        if(colors[v]!=last){glColor(colors[v]);last=colors[v];}
+        if(half_uv)glTexCoord2t16(uv[0]/2,uv[1]/2);
+        else GFX_TEX_COORD=packed_uv(uv);
+        glVertex3v16(p[0],p[1],p[2]);
+    }
+    if(quads){
+        unsigned next=gradient_color(tags[3]);
+        if(next!=last)glColor(next);
+        last=next;
+        int16_t fourth[5];
+        if(bsp_scene.flags[i]&32){
+            const SceneQuad *q=bsp_scene.quads+quad_block[i>>4];
+            while(q->primitive!=i)q++;
+            p=q->point;uv=q->uv;
+        }else{
+            for(int j=0;j<3;j++)fourth[j]=p[j-9]-p[j-6]+p[j-3];
+            for(int j=0;j<2;j++)fourth[3+j]=uv[j-6]-uv[j-4]+uv[j-2];
+            p=fourth;uv=fourth+3;
+        }
+        glTexCoord2t16(half_uv?uv[0]/2:uv[0],half_uv?uv[1]/2:uv[1]);
+        glVertex3v16(p[0],p[1],p[2]);
+    }
+    return last;
+}
+#endif
+#ifdef HAVE_CAMPAIGN
+/* Coarse Vortex floors can span an entire bolt light. Insert one
+ * interior sample only when a small light reaches a large face. Keep
+ * all boundary vertices unchanged to avoid cracks in adjacent walls. */
+static unsigned flash_extra_polys,flash_extra_vertices,flash_spare_polys,flash_spare_vertices;
+static unsigned small_lights;
+static unsigned fan_step,fan_extra_polys,fan_extra_vertices;
+static inline void flash_vertex(const int16_t *p,const int16_t *uv,unsigned color,int half_uv){
+    glColor(color);
+    glTexCoord2t16(half_uv?uv[0]/2:uv[0],half_uv?uv[1]/2:uv[1]);
+    glVertex3v16(p[0],p[1],p[2]);
+}
+/* Subdivide the large fan platform only when geometry is available.
+ * Each strip samples the same baked grid, with the original UV mapping
+ * and any weapon light at the interpolated world position. */
+static __attribute__((target("arm"),noinline)) void draw_fan_panel(unsigned i,int half_uv){
+    const int16_t *p=bsp_scene.triangles[i],*uv=bsp_scene.uv[i];
+    const uint16_t *tags=lighting.records-81;
+    unsigned mask=flashes.count?flashes.mask[i]:0;
+    unsigned step=fan_step;
+    glEnd();
+    for(unsigned row=0;row<8;row+=step){
+        glBegin(GL_QUAD_STRIP);
+        for(int x=0;x<=8;x+=step)for(unsigned j=0;j<2;j++){
+            int y=row+j*step;
+            int16_t point[3],tex[2];
+            for(int k=0;k<3;k++)
+                point[k]=p[k]+((x*(p[k+3]-p[k])+y*(p[k+6]-p[k+3])+4)>>3);
+            for(int k=0;k<2;k++)
+                tex[k]=uv[k]+((x*(uv[k+2]-uv[k])+y*(uv[k+4]-uv[k+2])+4)>>3);
+            unsigned color=light_color(&lighting,tags[y*9+x]);
+            if(mask)color=flash_color(&flashes,mask,point[0],point[1],point[2],color);
+            flash_vertex(point,tex,color,half_uv);
+        }
+        glEnd();
+    }
+    glBegin(GL_QUADS);
+    fan_extra_polys=step==1?63:15;
+    fan_extra_vertices=step==1?140:36;
+}
+static __attribute__((target("arm"),noinline)) int flash_interior(
+    unsigned i,unsigned shade,int half_uv,int quads,unsigned *last){
+    unsigned n=3+quads;
+    if(flash_extra_polys+n-1>flash_spare_polys ||
+       flash_extra_vertices+2*n>flash_spare_vertices)return 0;
+    const SceneBounds *b=bsp_scene.bounds+i;
+    if(b->high[0]-b->low[0]<512 && b->high[1]-b->low[1]<512 &&
+       b->high[2]-b->low[2]<512)return 0;
+    const int16_t *p=bsp_scene.triangles[i],*uv=bsp_scene.uv[i];
+    int16_t mid[5],fourth[5];
+    /* Use the DS quad diagonal or triangle centroid, including UVs. */
+    for(int k=0;k<3;k++){
+        int sum=p[k]+p[k+6];
+        mid[k]=quads?sum/2:(sum+p[k+3])/3;
+    }
+    unsigned mask=flashes.mask[i];
+    if(!flash_color(&flashes,mask&small_lights,mid[0],mid[1],mid[2],0))return 0;
+    for(int k=0;k<2;k++){
+        int sum=uv[k]+uv[k+4];
+        mid[3+k]=quads?sum/2:(sum+uv[k+2])/3;
+    }
+    unsigned base=shade;
+    if(!base){
+        unsigned a=world_color(i,0),b1=quads?0:world_color(i,1),c=world_color(i,2);
+        for(unsigned shift=0;shift<15;shift+=5){
+            unsigned sum=((a>>shift)&31)+((b1>>shift)&31)+((c>>shift)&31);
+            base|=((sum+1)/(quads?2:3))<<shift;
+        }
+    }
+    unsigned centre=flash_color(&flashes,mask,mid[0],mid[1],mid[2],base);
+    const int16_t *point[4]={p,p+3,p+6,fourth},*tex[4]={uv,uv+2,uv+4,fourth+3};
+    if(quads)scene_fourth(&bsp_scene,i,fourth);
+    unsigned corner[4];
+    for(unsigned k=0;k<n;k++)corner[k]=illuminated_corner(i,k,point[k],shade);
+    if(quads){glEnd();glBegin(GL_TRIANGLES);}
+    for(unsigned k=0;k<n;k++){
+        unsigned next=k+1==n?0:k+1;
+        flash_vertex(point[k],tex[k],corner[k],half_uv);
+        flash_vertex(point[next],tex[next],corner[next],half_uv);
+        flash_vertex(mid,mid+3,centre,half_uv);
+    }
+    if(quads){glEnd();glBegin(GL_QUADS);}
+    *last=centre;
+    flash_extra_polys+=n-1;flash_extra_vertices+=2*n;
+    return 1;
+}
+/* Only affected faces take this path. Preserve the existing shaft shade,
+ * UV scaling, geometry and fog. Light the shared world-space corners. */
+static RENDER_HOT unsigned draw_flash(unsigned i,unsigned shade,int half_uv,int quads,unsigned last){
+    if((flashes.mask[i]&small_lights) && flash_interior(i,shade,half_uv,quads,&last))return last;
+    const int16_t *p=bsp_scene.triangles[i],*uv=bsp_scene.uv[i];
+    int16_t fourth[5];
+    for(int v=0;v<3+quads;v++,p+=3,uv+=2){
+        if(v==3){scene_fourth(&bsp_scene,i,fourth);p=fourth;uv=fourth+3;}
+        unsigned color=illuminated_corner(i,v,p,shade);
+        if(last!=color){glColor(color);last=color;}
+        glTexCoord2t16(half_uv?uv[0]/2:uv[0],half_uv?uv[1]/2:uv[1]);
+        glVertex3v16(p[0],p[1],p[2]);
+    }
+    return last;
+}
+#endif
+#ifdef HAVE_CAMPAIGN
+
+
+static unsigned world_saved;
+static void index_world_links(void){
+    const Scene *s=&bsp_scene;
+    world_links=calloc(s->triangle_count,1);
+    if(!world_links)return;
+    unsigned panel=lighting.count?lighting.panel:s->triangle_count;
+    _Static_assert(SCENE_DRAW_LIMIT>=1280,"strip index scratch");
+    unsigned count=strip_index(s,lighting.corners,panel,world_links,sorted_triangles);
+    if(!count)return;
+    unsigned blocks=(s->triangle_count+STRIP_BLOCK-1)/STRIP_BLOCK;
+    wide_links=calloc(blocks+count,sizeof(*wide_links));
+    if(wide_links)strip_extend(s,lighting.corners,panel,world_links,wide_links);
+}
+static RENDER_HOT unsigned draw_world_strip(const uint16_t *order,unsigned *cursor,unsigned end,
+                                           unsigned shade,int half,int quad,unsigned last){
+    unsigned start=*cursor,link=sorted_links[start];
+    glEnd();glBegin(quad?GL_QUAD_STRIP:GL_TRIANGLE_STRIP);
+    for(unsigned pass=0;;pass++){
+        unsigned id=order[start+pass],edge=pass?link&3:(link>>2)&3;
+        const short *xyz=bsp_scene.triangles[id],*tex=bsp_scene.uv[id];
+        unsigned base=shade?shade:bsp_scene.colors[id];
+        const uint16_t *tags=base&32768?lighting.corners+(base&32767):NULL;
+        if(!tags && last!=base){glColor(base);last=base;}
+        unsigned sequence=strip_sequence(edge,quad,pass!=0);
+        do{
+            unsigned a=sequence&3;
+            if(tags){
+                unsigned color=gradient_color(tags[a]);
+                if(color!=last){glColor(color);last=color;}
+            }
+            if(a==3){
+                if(bsp_scene.flags[id]&32){
+                    const SceneQuad *q=bsp_scene.quads+quad_block[id>>4];
+                    while(q->primitive!=id)q++;
+                    glTexCoord2t16(half?q->uv[0]/2:q->uv[0],half?q->uv[1]/2:q->uv[1]);
+                    glVertex3v16(q->point[0],q->point[1],q->point[2]);
+                }else{
+                    short u=tex[0]-tex[2]+tex[4],v=tex[1]-tex[3]+tex[5];
+                    glTexCoord2t16(half?u/2:u,half?v/2:v);
+                    glVertex3v16(xyz[0]-xyz[3]+xyz[6],xyz[1]-xyz[4]+xyz[7],xyz[2]-xyz[5]+xyz[8]);
+                }
+            }else{
+                const short *p=xyz+3*a,*uv=tex+2*a;
+                if(half)glTexCoord2t16(uv[0]/2,uv[1]/2);
+                else GFX_TEX_COORD=packed_uv(uv);
+                glVertex3v16(p[0],p[1],p[2]);
+            }
+            sequence>>=2;
+        }while(sequence!=1);
+        if(!pass)continue;
+        unsigned at=start+pass;
+        *cursor=at;
+        if(at+1>=end)break;
+        link=sorted_links[at];
+        if(!link || ((link>>2)&3)!=strip_exit(edge,quad,pass+1) ||
+           (flashes.count && flashes.mask[order[at+1]]))break;
+    }
+    glEnd();glBegin(quad?GL_QUADS:GL_TRIANGLES);
+    world_saved+=2*(*cursor-start);
+    return last;
+}
+#endif
+/* Each batch has one texture size. Specialize the two loops so even the
+ * 16x16 path preserves signed UV truncation without a runtime divide. */
+static inline __attribute__((always_inline)) void draw_textured_world_faces(
+    const uint16_t *order,unsigned start,unsigned end,int half_uv,int quads) {
+    unsigned previous_color=UINT32_MAX;
+#ifdef HAVE_CAMPAIGN
+    /* Preserve texture contrast at the mouth, even at pulse minimum. */
+    unsigned shade=0;
+    if(fog_zone==FOG_SHAFT && shaft_face(bsp_scene.triangle_zones[order[start]])){
+        unsigned level=duct_color.g/5;
+        unsigned floor=8+(duct_entry+8)/16;
+        shade=RGB15(4+floor+duct_color.r/3,5+floor+level,5+floor+duct_color.b/3);
+    }
+#endif
+    for(unsigned j=start;j<end;j++){
+        unsigned i=order[j];
+        const int16_t *p=bsp_scene.triangles[i],*uv=bsp_scene.uv[i];
+        unsigned color=bsp_scene.colors[i];
+#ifdef HAVE_CAMPAIGN
+        unsigned link=sorted_links[j];
+        if(link && j+1<end &&
+           (!flashes.count || !(flashes.mask[i]|flashes.mask[order[j+1]]))){
+            previous_color=draw_world_strip(order,&j,end,shade,half_uv,quads,previous_color);
+            continue;
+        }
+        if(quads && fan_step && i==lighting.panel && !shade){
+            draw_fan_panel(i,half_uv);
+            previous_color=UINT32_MAX;
+            continue;
+        }
+        if(flashes.count && flashes.mask[i]){
+            previous_color=draw_flash(i,shade,half_uv,quads,previous_color);
+            continue;
+        }
+        if(shade)color=shade;
+        else if(color&32768){
+            previous_color=draw_gradient(i,color,half_uv,quads,previous_color);
+            continue;
+        }
+#endif
+        if(color!=previous_color){
+            previous_color=color;glColor(previous_color);
+        }
+        for(int v=0;v<3;v++,p+=3,uv+=2){
+#ifdef HAVE_CAMPAIGN
+            if(!half_uv)GFX_TEX_COORD=packed_uv(uv);
+            else
+#endif
+                glTexCoord2t16(half_uv?uv[0]/2:uv[0],half_uv?uv[1]/2:uv[1]);
+            glVertex3v16(p[0],p[1],p[2]);
+        }
+        if(quads){
+#ifdef HAVE_CAMPAIGN
+            if(bsp_scene.flags[i]&32){
+                /* map_file validates one matching record for every flag. */
+                const SceneQuad *q=bsp_scene.quads+quad_block[i>>4];
+                while(q->primitive!=i)q++;
+                glTexCoord2t16(half_uv?q->uv[0]/2:q->uv[0],half_uv?q->uv[1]/2:q->uv[1]);
+                glVertex3v16(q->point[0],q->point[1],q->point[2]);
+                continue;
+            }
+#endif
+            int16_t fourth[5];scene_fourth(&bsp_scene,i,fourth);
+            glTexCoord2t16(half_uv?fourth[3]/2:fourth[3],half_uv?fourth[4]/2:fourth[4]);
+            glVertex3v16(fourth[0],fourth[1],fourth[2]);
+        }
+    }
+}
+static ITCM_CODE __attribute__((target("arm"),noinline)) void draw_textured_world_batch(
+    const uint16_t *order,unsigned start,unsigned end,unsigned batch) {
+    if(batch&4)draw_textured_world_faces(order,start,end,1,batch&1);
+    else draw_textured_world_faces(order,start,end,0,batch&1);
+}
+#endif
+static void bsp_view(void) {
+#ifdef HAVE_BSP
+#ifdef HAVE_CAMPAIGN
+    DC_InvalidateRange((const void *)renderer_probe.request,32);
+    unsigned probe_sequence=0;
+    if(renderer_probe.request[0]==0x4d495252) {
+        probe_sequence=(unsigned)renderer_probe.request[7];
+        for(int j=0;j<3;j++)retail_camera.position[j]=renderer_probe.request[j+1];
+        retail_camera.yaw=renderer_probe.request[4];retail_camera.pitch=renderer_probe.request[5];retail_camera.paused=1;
+#ifdef RENDER_BENCHMARK
+        unsigned setting=(unsigned)renderer_probe.request[6];
+        static unsigned previous_probe;
+        if(previous_probe!=probe_sequence){memset(prop_occlusion_valid,0,sizeof(prop_occlusion_valid));previous_probe=probe_sequence;}
+        unsigned far_units=setting&0xffffff,armed=setting>>24;
+        if(far_units>=100 && far_units<=10000) {
+            int far_clip=(int)((int64_t)far_units*loaded_map.unit_scale_q16/65536);
+            if(far_clip!=bsp_scene.far_clip){bsp_scene.far_clip=far_clip;projection(1);}
+        }
+        if(armed && combat.weapon!=0){combat.owned=1;combat.weapon=0;combat.power_level=0;dispersion_select(&combat);for(int i=0;i<90;i++)dispersion_tick(&combat,0,0,0);combat.sound_flags=0;}
+        if(!armed)combat.weapon=-1;
+#endif
+    }
+    unsigned view_start=TIMER_DATA(0);
+    render_epoch++; /* Odd while CPU render counters are being updated. */
+#endif
+    static int visibility_valid;
+    static SceneCamera last_camera;
+    static SceneStats cached_stats;
+#if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS)
+    static unsigned protected_faces;
+#endif
+#ifdef HAVE_CAMPAIGN
+    light_tick(&lighting,&campaign);
+#ifdef HAVE_TEXTURES
+    if(lighting.count)memset(corner_cache,0,sizeof(corner_cache));
+#endif
+    static unsigned last_generation,last_draw_limit,last_vertex_limit;
+#ifdef RENDER_BENCHMARK
+    static int last_far_clip;if(last_far_clip!=bsp_scene.far_clip){visibility_valid=0;last_far_clip=bsp_scene.far_clip;}
+#endif
+    mover_visibility();
+    if(last_draw_limit!=bsp_scene.draw_limit || last_vertex_limit!=bsp_scene.draw_vertex_limit){
+        visibility_valid=0;last_draw_limit=bsp_scene.draw_limit;last_vertex_limit=bsp_scene.draw_vertex_limit;
+    }
+    if (last_generation!=scene_generation) { visibility_valid=0;last_generation=scene_generation; }
+#endif
+    int visibility_changed=!visibility_valid || retail_camera.yaw!=last_camera.yaw || retail_camera.pitch!=last_camera.pitch;
+    for (int j=0;j<3;j++) if (retail_camera.position[j]!=last_camera.position[j]) visibility_changed=1;
+    if (visibility_changed) {
+#ifdef HAVE_CAMPAIGN
+        bsp_scene.node_mask=grid_mask(&grid,retail_camera.position);
+#endif
+#if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS) && defined(HAVE_TEXTURES)
+        cached_stats=scene_occluded(&bsp_scene,&retail_camera,visible_triangles,
+            bsp_scene.node_mask?bsp_scene.node_mask+520:NULL,alpha_material);
+#else
+        cached_stats=scene_visible(&bsp_scene,&retail_camera,visible_triangles);
+#endif
+#if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS)
+        protected_faces=prioritize_world(cached_stats.drawn,bsp_scene.node_mask);
+        select_covers(cached_stats.drawn);
+#endif
+        last_camera=retail_camera;
+        visibility_valid=1;
+    }
+    SceneStats stats=cached_stats;
+#ifdef HAVE_CAMPAIGN
+    zone_fog(stats.zones);
+    flash_tick(&flashes,&campaign,stats.zones,&combat,&retail_camera);
+#ifdef HAVE_TEXTURES
+    flash_extra_polys=flash_extra_vertices=flash_spare_polys=flash_spare_vertices=0;
+    fan_step=fan_extra_polys=fan_extra_vertices=0;
+    small_lights=0;
+    if(bsp_scene.bounds)for(unsigned j=0;j<flashes.count;j++)
+        if(flashes.lights[j].radius<=HIT_RADIUS)small_lights|=1u<<j;
+#endif
+#endif
+#if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS)
+    /* Preserve room surfaces before spending spare geometry on props.
+     * Frustum-visible meshes can still be hidden behind solid walls. */
+    unsigned prop_budget=bsp_scene.draw_limit-stats.drawn,prop_vertices=bsp_scene.draw_vertex_limit-stats.vertices;
+    /* Only release reservations for completely obscured boxes. Use
+     * the transformed bounds every frame, including in-flight doors. */
+    unsigned kept=0;
+    for(unsigned j=0;j<visible_mover_count;j++){
+        unsigned id=visible_movers[j];
+        const SceneBounds *b=&campaign.movers.states[id].bounds;
+        int32_t p[3],e[3];
+        for(int k=0;k<3;k++){
+            p[k]=(b->low[k]+b->high[k])/2;
+            e[k]=(b->high[k]-b->low[k]+1)/2+4;
+        }
+        if(behind_cover(p,e)){
+            mover_drawn-=mover_cost[id].faces;mover_points-=mover_cost[id].vertices;
+            prop_budget+=mover_cost[id].faces;prop_vertices+=mover_cost[id].vertices;
+        }else visible_movers[kept++]=id;
+    }
+    visible_mover_count=kept;
+    unsigned borrow=stats.drawn>500?stats.drawn-500:0;
+    /* A sampled cell gives us an explicit list of protected surfaces.
+     * Without that proof cap the loan at one full Skaarj. The tail
+     * is trimmed only if the selected whole models actually need it. */
+    unsigned cap=bsp_scene.node_mask?stats.drawn-protected_faces:676;
+    if(borrow>cap)borrow=cap;
+    unsigned pickup_polys=0,pickup_points=0;
+#ifdef HAVE_DISPERSION_ASSETS
+    powerups_visibility(prop_budget+borrow,prop_vertices+3*borrow);
+    pickup_polys=powerup_polygons;pickup_points=powerup_vertices;
+#endif
+    props_visibility(prop_budget,prop_vertices,stats.zones,borrow,pickup_polys,pickup_points);
+    unsigned models=prop_polygons+pickup_polys,model_vertices=prop_points+pickup_points;
+    /* Trim only the far end of the selected world list when a visible model
+     * actually needs its reserved space. */
+    while(stats.drawn && (prop_budget<models || prop_vertices<model_vertices)){
+        unsigned id=visible_triangles[--stats.drawn];
+        unsigned count=bsp_scene.flags[id]&16?4:3;
+        stats.vertices-=count;stats.source_triangles-=count-2;
+        stats.omitted++;stats.omitted_source_triangles+=count-2;
+        prop_budget++;prop_vertices+=count;
+    }
+#ifdef HAVE_TEXTURES
+    /* Never displace a model, world primitive or reserved effect. */
+    if(small_lights && prop_budget>models && prop_vertices>model_vertices){
+        flash_spare_polys=prop_budget-models;
+        if(flash_spare_polys>24)flash_spare_polys=24;
+        flash_spare_vertices=prop_vertices-model_vertices;
+        if(flash_spare_vertices>64)flash_spare_vertices=64;
+    }
+    if(lighting.count && prop_budget>models && prop_vertices>model_vertices){
+        unsigned room=prop_budget-models-flash_spare_polys;
+        unsigned vertices=prop_vertices-model_vertices-flash_spare_vertices;
+        /* Include clipping headroom above the actual strip cost. */
+        if(room>=80 && vertices>=192)fan_step=1;
+        else if(room>=24 && vertices>=64)fan_step=2;
+    }
+#endif
+    static unsigned previous_submitted_world;
+    if(previous_submitted_world!=stats.drawn)visibility_changed=1;
+    previous_submitted_world=stats.drawn;
+#endif
+    world_source_triangles=stats.source_triangles;world_omitted_triangles=stats.omitted_source_triangles;
+    int32_t f[3],r[3],u[3];
+    scene_axes(&retail_camera,f,r,u);
+    glMatrixMode(GL_MODELVIEW);
+    m4x4 view_matrix={{r[0],u[0],-f[0],0,r[1],u[1],-f[1],0,r[2],u[2],-f[2],0,0,0,0,4096}};
+    glLoadMatrix4x4(&view_matrix);
+    glScalef32(bsp_scene.view_scale,bsp_scene.view_scale,bsp_scene.view_scale);
+    glTranslate3f32(-retail_camera.position[0],-retail_camera.position[1],-retail_camera.position[2]);
+    glBindTexture(0,0);
+    glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE);
+    unsigned texture_binds=0;
+    unsigned batch_count=1;
+    const uint16_t *draw_order=visible_triangles;
+#ifdef HAVE_TEXTURES
+    static uint16_t offsets[MATERIAL_BATCHES*2+1];
+    static unsigned active_batches;
+    _Static_assert(MATERIAL_BATCHES*2<=UINT16_MAX,"Material table too large");
+    if (textures_ready) {
+        if (visibility_changed) active_batches=sort_world(stats.drawn,offsets);
+        batch_count=active_batches;
+        draw_order=sorted_triangles;
+        glEnable(GL_TEXTURE_2D);
+    } else
+#else
+    static uint16_t offsets[2];
+#endif
+    {
+        offsets[0]=0;offsets[1]=(uint16_t)stats.drawn;
+        if(!stats.drawn)batch_count=0;
+    }
+#ifdef HAVE_CAMPAIGN
+    profile_visibility=timer_elapsed(view_start);
+    unsigned submission_start=TIMER_DATA(0);
+#endif
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+    unsigned glow_materials=0;
+#endif
+#if defined(HAVE_CAMPAIGN) && defined(HAVE_TEXTURES)
+    world_saved=0;
+#endif
+    for (unsigned slot=0;slot<batch_count;slot++) {
+        unsigned key=slot,world_fog=0;
+#ifdef HAVE_CAMPAIGN
+        if(fog_zone==FOG_BROWN)world_fog=POLY_FOG;
+#endif
+#ifdef HAVE_TEXTURES
+        unsigned batch=slot;
+        if (textures_ready) {
+            key=batch_indices[slot];
+            batch=key;
+            if(key>=MATERIAL_BATCHES){batch-=MATERIAL_BATCHES;world_fog=POLY_FOG;}
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+            if(batch/8==MAT_LAMPS)glow_materials|=1;
+            if(batch/8==MAT_ARC)glow_materials|=2;
+#endif
+            glBindTexture(0,game_texture_for(batch/8,!!(batch&4)));
+            glTexParameter(0,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD|
+                           (batch&2 ? GL_TEXTURE_COLOR0_TRANSPARENT : 0));
+            texture_binds++;
+        }
+#endif
+#ifdef HAVE_SURFACE_DETAIL
+        if(!(batch&4) && ((!current_map && detail_door_material[batch/8]) || world_pan_materials[batch/8])){detail_world_draw(world_fog,batch,draw_order,offsets[key],offsets[key+1]);continue;}
+#endif
+        unsigned first=draw_order[offsets[key]];
+        glPolyFmt(world_fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(bsp_scene.flags[first]&8 ? 1+bsp_scene.materials[first]%15 : 0));
+        glBegin(bsp_scene.flags[first]&16 ? GL_QUADS : GL_TRIANGLES);
+#ifdef HAVE_TEXTURES
+        if(textures_ready){
+            draw_textured_world_batch(draw_order,offsets[key],offsets[key+1],batch);
+            glEnd();continue;
+        }
+#endif
+        for(unsigned j=offsets[key];j<offsets[key+1];j++){
+            unsigned i=draw_order[j];
+            const int16_t *p=bsp_scene.triangles[i];
+            for(int v=0;v<3;v++,p+=3){glColor(world_color(i,v));glVertex3v16(p[0],p[1],p[2]);}
+            if(bsp_scene.flags[i]&16){
+                glColor(world_color(i,3));
+                int16_t fourth[5];scene_fourth(&bsp_scene,i,fourth);
+                glVertex3v16(fourth[0],fourth[1],fourth[2]);
+            }
+        }
+        glEnd();
+    }
+    #ifdef HAVE_CAMPAIGN
+    movers_draw();
+#ifdef HAVE_VORTEX_PROPS
+    props_draw();
+#endif
+#ifdef HAVE_DISPERSION_ASSETS
+    powerups_draw();
+#endif
+    submitted_geometry=stats.drawn+mover_drawn
+#ifdef HAVE_TEXTURES
+        +flash_extra_polys+fan_extra_polys
+#endif
+#ifdef HAVE_VORTEX_PROPS
+        +prop_polygons
+#endif
+#ifdef HAVE_DISPERSION_ASSETS
+        +powerup_polygons
+#endif
+        ;
+    submitted_vertices=stats.vertices+mover_points
+#ifdef HAVE_TEXTURES
+        +flash_extra_vertices+fan_extra_vertices-world_saved
+#endif
+#ifdef HAVE_VORTEX_PROPS
+        +prop_points
+#endif
+#ifdef HAVE_DISPERSION_ASSETS
+        +powerup_vertices
+#endif
+        ;
+    #endif
+    fx_polygons=4;fx_vertices=14;fx_omitted=0;
+    effects_draw();
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+    world_effects_draw();
+    unsigned reserved=0,reserved_vertices=0;
+#ifdef HAVE_DEBRIS
+    reserved+=debris_drawn;reserved_vertices+=debris_points;
+#endif
+#ifdef HAVE_WEAPONS
+    if(combat.weapon>=0 && combat.weapon<2){
+        reserved+=weapon_meshes[combat.weapon].polygons;
+        reserved_vertices+=weapon_cost(combat.weapon);
+    }
+#endif
+    glow_pass(glow_materials,submitted_geometry+reserved,submitted_vertices+reserved_vertices);
+#endif
+#ifdef HAVE_DEBRIS
+    debris_draw();
+#endif
+#ifdef HAVE_WEAPONS
+    weapon_draw();
+#endif
+    unsigned polygons=weapon_polygons+fx_polygons-4;
+    unsigned vertices=weapon_vertices+fx_vertices-14;
+    unsigned omitted=stats.omitted+fx_omitted;
+#ifdef HAVE_CAMPAIGN
+    polygons+=submitted_geometry;vertices+=submitted_vertices;
+    omitted+=mover_omitted;
+#ifdef HAVE_VORTEX_PROPS
+    omitted+=prop_omitted;
+#endif
+#else
+    polygons+=stats.drawn;vertices+=stats.vertices;
+#endif
+#ifdef HAVE_DEBRIS
+    polygons+=debris_drawn;vertices+=debris_points;
+    omitted+=debris_omitted;
+#endif
+    total_scene_polygons=polygons;total_scene_vertices=vertices;total_scene_omissions=omitted;
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+    if(hud_ready){
+        unreal_status_draw(campaign_player.health,campaign_player.armor,campaign.armor_absorption==80,
+            combat.weapon,combat.owned,combat.ammo,dispersion_max_ammo(&combat));
+    }
+#endif
+    static unsigned diagnostic_frame;
+    if(diagnostic_frame++%6==0)diagnostics_geometry();
+    glFlush(0);
+#ifdef HAVE_CAMPAIGN
+    profile_submission=timer_elapsed(submission_start);
+    sample.visibility+=profile_visibility;
+    sample.submission+=profile_submission;
+    sample.frames++;
+    render_epoch++; /* Even: telemetry describes one completed submission. */
+    if(probe_sequence) {
+        memory_stats();unsigned values[32]={probe_sequence,render_epoch,stats.drawn,stats.omitted,stats.visited,
+            0,0,0,0,0,0,0,0, /* No reflection pass in the production renderer. */
+            fps,profile_visibility,profile_submission,ram_free_bytes,submitted_vertices,world_source_triangles,world_omitted_triangles,
+            prop_polygons,prop_omitted,mover_drawn,lod_near,lod_medium,lod_far,prop_portal_culled,prop_occlusion_culled,texture_vram_bytes,palette_vram_bytes};
+        for(unsigned j=0;j<32;j++)renderer_probe.result[j]=values[j];
+        DC_FlushRange((const void *)renderer_probe.result,128);
+#ifdef RENDER_BENCHMARK
+        unsigned extra[32]={retail_camera.position[0],retail_camera.position[1],retail_camera.position[2],retail_camera.yaw,retail_camera.pitch,
+            (unsigned)bsp_scene.far_clip,RENDER_CPU_CULL,RENDER_MODEL_LOD,submitted_geometry,ram_used_bytes,prop_lod_saved,
+            bsp_scene.draw_limit,bsp_scene.draw_vertex_limit,visible_prop_count,visible_mover_count,mover_omitted,
+            combat.weapon>=0?weapon_meshes[combat.weapon].polygons:0};
+        int gpu_vertices=0,gpu_polygons=0;glGetInt(GL_GET_VERTEX_RAM_COUNT,&gpu_vertices);glGetInt(GL_GET_POLYGON_RAM_COUNT,&gpu_polygons);
+        extra[17]=(GFX_CONTROL&GL_POLY_OVERFLOW)?1:0;extra[18]=(unsigned)gpu_vertices;extra[19]=(unsigned)gpu_polygons;
+        GFX_CONTROL|=GL_POLY_OVERFLOW;extra[31]=render_epoch;
+        for(unsigned j=0;j<32;j++)renderer_probe.result[j+32]=extra[j];
+        DC_FlushRange((const void *)visible_triangles,stats.drawn*sizeof(visible_triangles[0]));
+        DC_FlushRange((const void *)(renderer_probe.result+32),128);
+#endif
+    }
+#endif
+    (void)texture_binds;
+    fps_frames++;
+    if (vblank_counter-fps_start>=60) {
+        unsigned elapsed=vblank_counter-fps_start;
+        fps=(unsigned)(((uint64_t)fps_frames*598261+elapsed*5000)/(elapsed*10000));
+#ifdef HAVE_CAMPAIGN
+        sample.fps10=(unsigned)(((uint64_t)fps_frames*598261+elapsed*500)/(elapsed*1000));
+#endif
+        fps_frames=0; fps_start=vblank_counter;
+    }
+    static unsigned hud_frame;
+    int page_changed=0;
+#ifdef HAVE_CAMPAIGN
+    static unsigned shown_generation;
+    if(shown_generation!=scene_generation){shown_generation=scene_generation;page_changed=1;}
+#endif
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+    if(hud_ready){
+        static int previous_view=-1;
+        int view=campaign.show_message && campaign.has_translator ? 2 : console_open ? 1 : 0;
+        page_changed|=view!=previous_view;previous_view=view;
+        if(view!=2)translator_restore(bottom);
+        unreal_touch_draw(!view,combat.owned,combat.weapon,campaign.has_translator,&campaign.items);
+    }
+#endif
+    if (page_changed || (int)(vblank_counter-hud_frame)>=30) {
+        hud_frame=vblank_counter;
+#ifdef HAVE_CAMPAIGN
+        static int previous_message,previous_text=-1,previous_hint=-1;
+        /* Keep sampling even when the translator or inventory covers the panel. */
+        memory_stats();
+        sample.free_ram=ram_free_bytes;
+        sample.nyleve=current_map;
+        sample.world_skips=stats.omitted;
+        sample.dropped=campaign.dropped_sounds;
+#ifdef HAVE_VORTEX_PROPS
+        sample.prop_skips=prop_omitted;
+#endif
+#ifdef HAVE_ACTOR_AUDIO
+        sample.sfx_bytes=sound_cache_bytes;
+        sample.load_errors=audio_load_errors;
+#endif
+#ifdef HAVE_UNREAL_HUD
+        sample.hud=hud_ready;
+#endif
+        diagnostics_sample(&sample);
+        int message_changed=page_changed || previous_message!=campaign.show_message ||
+            previous_text!=campaign.message || previous_hint!=campaign.hint;
+        if(message_changed){
+            consoleClear();previous_message=campaign.show_message;
+            previous_text=campaign.message;previous_hint=campaign.hint;
+        }
+        if (campaign.show_message && campaign.has_translator) {
+            if(!message_changed)return;
+            translator_draw(bottom,campaign_string(&campaign,campaign.message),
+                            campaign_string(&campaign,campaign.hint));
+            return;
+        }
+#endif
+#ifdef HAVE_CAMPAIGN
+#ifdef HAVE_UNREAL_HUD
+        if(hud_ready && !console_open)return;
+#endif
+        diagnostics_draw(bottom,&sample);
+#else
+        printf("\x1b[0;0HFPS:%u\n",fps);
+#endif
+    }
+#ifdef HAVE_CAMPAIGN
+    if(!(campaign.show_message && campaign.has_translator)
+#ifdef HAVE_UNREAL_HUD
+       && (!hud_ready || console_open)
+#endif
+    )diagnostics_pose(bottom,campaign_player.position,retail_camera.yaw,retail_camera.pitch);
+#endif
+#else
+    printf("\x1b[0;0HNo BSP geometry embedded.\nRun tools/export_bsp.py\nand rebuild.\nX return to test chamber\n");
+#endif
+}
+static void projection(int retail) {
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+#ifdef HAVE_BSP
+    if (retail) {
+        float factor=bsp_scene.view_scale/16777216.0f;
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+        if(hud_ready){
+            gluPerspective(60.52766f,256.0f/HUD_VIEW_HEIGHT,bsp_scene.near_clip*factor,bsp_scene.far_clip*factor);
+            return;
+        }
+#endif
+        gluPerspective(70,256.0f/192.0f,bsp_scene.near_clip*factor,bsp_scene.far_clip*factor);
+        return;
+    }
+#else
+    (void)retail;
+#endif
+    gluPerspective(70,256.0f/192.0f,.1f,24);
+}
+#ifdef HAVE_CAMPAIGN
+static int open_campaign_map(int index) {
+    flash_reset(&flashes,NULL);
+#ifdef HAVE_TEXTURES
+    free(world_links);world_links=NULL;
+    free(wide_links);wide_links=NULL;
+#endif
+    free(mover_commands);mover_commands=NULL;
+    free(mover_lights);mover_lights=NULL;
+    memset(&view_light,0,sizeof(view_light));
+#ifdef HAVE_VORTEX_PROPS
+    memset(prop_lights,0,sizeof(prop_lights));
+#endif
+    light_close(&lighting);
+    const char *path=index ? "nitro:/maps/nyleve.uds" : "nitro:/maps/vortex.uds";
+    if (!(loaded_map.allocation ? map_file_reload_resident(&loaded_map,path) : map_file_load_resident(&loaded_map,path))) return 0;
+    loaded_map.scene.far_clip+=(loaded_map.scene.far_clip*15+50)/100;
+    bsp_scene=loaded_map.scene;scene_occlusion_reset();
+    grid_close(&grid);
+    inside_shaft=0;duct_color=(DuctColor){0};
+    set_fog(FOG_CLEAR,0);
+    if(!index)vortex_fog=vortex_fog_index(&bsp_scene);
+    /* Match the Vortex visibility bake range (tools/bake_visibility.c).
+     * Long views through the lift and freight corridors exceed 7000. */
+    if(!index && RENDER_CPU_CULL && grid_load(&grid,"nitro:/maps/vortex.pvs",&bsp_scene))
+        loaded_map.scene.far_clip=bsp_scene.far_clip=9600;
+    if(!index && !light_load(&lighting,&loaded_map,"nitro:/maps/vortex.lit"))return 0;
+    if(lighting.count)flash_reset(&flashes,&loaded_map);
+    if(lighting.count)mover_lights=calloc(loaded_map.mover_count,sizeof(*mover_lights));
+    current_map=index;scene_generation++;
+    index_movers();
+#ifdef HAVE_TEXTURES
+    index_quads();index_world_links();
+#endif
+    return 1;
+}
+/* Warm the fixed placements while loading rather than all at once
+ * when a door opens. No RGB evaluation until the first light tick. */
+static void prepare_model_lights(void) {
+    if(!lighting.count)return;
+    view_light.state=PROBE_EMPTY;
+#ifdef HAVE_DEBRIS
+    memset(gib_lights,0,sizeof(gib_lights));
+#endif
+    lighting.last_tick=UINT32_MAX;
+#ifdef HAVE_VORTEX_PROPS
+    for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++){
+        ModelProbe *q=&prop_lights[i];
+        probe_gather(q,&bsp_scene,&lighting,campaign.states[prop_instances[i].actor].position);
+        q->changed=campaign.ticks-PROBE_BLEND;q->state=PROBE_WARM;
+    }
+#endif
+    if(mover_lights)for(unsigned i=0;i<loaded_map.mover_count;i++){
+        const MoverDef *d=&loaded_map.movers[i];
+        unsigned face=0;
+        while(face<d->count && !mover_lit_face(&loaded_map.mover_triangles[d->first+face]))face++;
+        if(face==d->count)continue;
+        MoverProbe *m=&mover_lights[i];
+        const SceneBounds *b=&campaign.movers.states[i].bounds;
+        int32_t center[3];
+        for(int k=0;k<3;k++)center[k]=(b->low[k]+b->high[k])/2;
+        mover_gather(m,&bsp_scene,&lighting,&campaign.movers.states[i],center,campaign.ticks);
+        m->probe.state=PROBE_WARM;
+    }
+}
+static void switch_campaign_map(int next,const char *portal) {
+    int health=campaign_player.health,armor=campaign_player.armor,translator=campaign.has_translator;
+    ItemAmounts items=campaign.items;
+    int armor_absorption=campaign.armor_absorption;
+    translator_restore(bottom);
+    campaign_release(&campaign);
+    consoleClear();printf("Loading %s...\n",next ? "NyLeve" : "Vortex Rikers");
+#ifdef HAVE_AUDIO
+    #ifdef HAVE_ACTOR_AUDIO
+    campaign_audio_reset();
+    #endif
+    mmStop();mmUnload(current_map ? MOD_DUSK : MOD_VORTEX);
+#endif
+#ifdef HAVE_PROCEDURAL_TEXTURES
+    procedural_release();
+#endif
+#ifdef HAVE_SURFACE_DETAIL
+    detail_release();
+#endif
+    for(unsigned i=0;i<uploaded_texture_count;i++)if(floor_texture_ids[i] && floor_texture_ids[i]!=game_texture_ids[i])glDeleteTextures(1,&floor_texture_ids[i]);
+    glDeleteTextures((int)uploaded_texture_count,game_texture_ids);
+    map_texture_bytes=map_palette_bytes=0;
+    if (!open_campaign_map(next)) {
+        printf("Map load failed.\n");
+        while (1) swiWaitForVBlank();
+    }
+    textures_init();
+#ifdef HAVE_SURFACE_DETAIL
+    detail_init();
+#endif
+    scene_reset(&bsp_scene,&retail_camera);
+    if (!player_reset(&campaign_player,&bsp_scene,loaded_map.unit_scale_q16) || !campaign_init(&campaign,&loaded_map,translator)) {
+        printf("Cannot place campaign player.\n");while(1)swiWaitForVBlank();
+    }
+    prepare_model_lights();
+    campaign.items=items;campaign.armor_absorption=armor_absorption;
+    campaign_player.health=health;campaign_player.armor=armor;
+    campaign_player.dynamic_open=campaign_open;campaign_player.dynamic_context=&campaign;
+    if (portal && *portal) {
+        for (unsigned i=0;i<loaded_map.actor_count;i++) {
+            const ActorDef *a=&loaded_map.actors[i];
+            if (a->type==ACTOR_TELEPORTER && !strcasecmp(campaign_string(&campaign,a->data[1]),portal)) {
+                for (int j=0;j<3;j++) campaign_player.position[j]=(int32_t)a->position[j]*65536;
+                retail_camera.yaw=a->data[2];break;
+            }
+        }
+    }
+    player_camera(&campaign_player,&retail_camera);
+    combat.cooldown=combat.animation=combat.flash=combat.impact_life=combat.beam_life=0;
+    combat.charge_ticks=0;
+    if(!combat.weapon && (combat.owned&1))dispersion_select(&combat);
+    if(combat.weapon==1)automag_select(&combat);
+    projection(1);
+#ifdef HAVE_AUDIO
+    mmLoad(current_map ? MOD_DUSK : MOD_VORTEX);
+    start_map_music();
+#ifdef HAVE_ACTOR_AUDIO
+    audio_prepare_map();
+#endif
+#endif
+    consoleClear();reset_fps();
+}
+#endif
+int main(void) {
+    videoSetMode(MODE_0_3D);
+    glInit();
+    glEnable(GL_ANTIALIAS);
+    glEnable(GL_BLEND);
+    glClearColor(3,3,3,31);
+    glClearPolyID(63);
+    glClearDepth(0x7fff);
+    glViewport(0,0,255,191);
+    projection(0);
+    texture_banks_init(); /* Remove the boot console C mapping before H writes. */
+    videoSetModeSub(MODE_0_2D);
+    setBrightness(2,0);
+    vramSetBankH(VRAM_H_SUB_BG);
+    /* Font tiles at 0, 2 KiB map at 8 KiB: both fit in bank H. */
+#ifdef HAVE_CAMPAIGN
+    bottom=consoleInit(NULL,0,BgType_Text4bpp,BgSize_T_256x256,4,0,false,true);
+    pc_console_font(bottom);
+#else
+    consoleInit(NULL,0,BgType_Text4bpp,BgSize_T_256x256,4,0,false,true);
+#endif
+    lcdMainOnTop();
+    irqSet(IRQ_VBLANK,on_vblank);
+    irqEnable(IRQ_VBLANK);
+#ifdef HAVE_CAMPAIGN
+    TIMER_DATA(0)=0;TIMER_CR(0)=TIMER_ENABLE|TIMER_DIV_1024;
+    if (!nitroFSInit(NULL) || !open_campaign_map(0)) {
+        printf("Cannot load campaign NitroFS.\n");
+        while (1) swiWaitForVBlank();
+    }
+#endif
+#ifdef HAVE_TEXTURES
+    textures_init();
+#endif
+#ifdef HAVE_WEAPONS
+    weapons_init();
+#ifdef HAVE_SURFACE_DETAIL
+    detail_init();
+#endif
+#ifdef HAVE_VORTEX_PROPS
+    props_init();
+#endif
+#endif
+#ifdef HAVE_BSP
+    effects_init();
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+    glow_init();
+    world_effects_init();
+#ifdef HAVE_DEBRIS
+    debris_init();
+#endif
+#endif
+#endif
+#ifdef HAVE_AUDIO
+    audio_init();
+#endif
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+    hud_ready=unreal_hud_init();
+    if(hud_ready){
+        console_open=0; /* Start with touch inventory. */
+        /* GFX_VIEWPORT uses bottom-origin Y. BG tile maps use top-origin Y. */
+        glViewport(0,192-HUD_VIEW_HEIGHT,255,191);
+        scene_set_view_height(HUD_VIEW_HEIGHT);
+    }
+#endif
+    World w;
+    world_reset(&w);
+#ifdef HAVE_BSP
+    scene_reset(&bsp_scene,&retail_camera);
+#ifdef HAVE_CAMPAIGN
+    if (!player_reset(&campaign_player,&bsp_scene,loaded_map.unit_scale_q16) || !campaign_init(&campaign,&loaded_map,0)) {
+        printf("Cannot initialize campaign player.\n");while(1)swiWaitForVBlank();
+    }
+#ifdef HAVE_ACTOR_AUDIO
+    audio_prepare_map();
+#endif
+    prepare_model_lights();
+    campaign_player.health=12;retail_camera.pitch=8192;
+    campaign_player.dynamic_open=campaign_open;campaign_player.dynamic_context=&campaign;
+    player_camera(&campaign_player,&retail_camera);
+    combat_campaign_reset(&combat);
+#ifdef RENDER_BENCHMARK
+    retail_camera.paused=1; /* Identical initial actor state for all variants. */
+#endif
+#else
+    combat_reset(&combat);
+#endif
+#endif
+#ifdef HAVE_PACKAGE
+    package_valid=package_open(&loaded_package,package_data,sizeof(package_data));
+#endif
+    touchPosition previous={0};
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+    int captured_touch=0;
+#endif
+    int touching=0,frame=0,show_package=0,show_bsp=0;
+#ifdef HAVE_BSP
+    show_bsp=1;
+    projection(show_bsp);
+#endif
+    unsigned last_simulation_vblank=vblank_counter;
+    reset_fps();
+    while (1) {
+        swiWaitForVBlank();
+        unsigned now=vblank_counter,simulation_ticks=now-last_simulation_vblank;
+        last_simulation_vblank=now;
+        if (!simulation_ticks) simulation_ticks=1;
+        if (simulation_ticks>4) simulation_ticks=4;
+        scanKeys();
+        diagnostics_poll();
+        unsigned held=keysHeld(), down=keysDown();
+#ifdef HAVE_CAMPAIGN
+#ifdef HAVE_AUDIO
+        if((down&KEY_X) && (held&KEY_R) && !(held&KEY_L)){
+            music_muted=!music_muted;down&=~KEY_X;
+        }
+#endif
+        if ((down&KEY_X) && (held&KEY_L) && !(held&KEY_R) && campaign.items.amount[ITEM_FLARE]) {
+            campaign_throw_flare(&campaign,&campaign_player,&retail_camera);down&=~KEY_X;
+        }
+        if ((down&KEY_X) && campaign.has_translator) { campaign.show_message=!campaign.show_message;consoleClear(); }
+#else
+        if (down&KEY_X) {
+            show_bsp=!show_bsp;
+            consoleClear();
+            projection(show_bsp);
+            touching=0;
+            reset_fps();
+        }
+#endif
+        float key_turn=((held&KEY_R)!=0)*.035f-((held&KEY_L)!=0)*.035f;
+#ifdef HAVE_CAMPAIGN
+        key_turn=((held&KEY_A)!=0)*.035f-((held&KEY_Y)!=0)*.035f;
+        unsigned fire_keys=(held&(KEY_X|KEY_SELECT)) ? 0 : held;
+#endif
+        float turn=key_turn,look=0;
+#ifdef HAVE_CAMPAIGN
+        int touch_change=0;
+#endif
+        if (held&KEY_TOUCH) {
+            touchPosition now;
+            touchRead(&now);
+#if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
+            if(hud_ready){
+                if(down&KEY_TOUCH){
+                    captured_touch=0;
+                    if(campaign.show_message && campaign.has_translator){
+                        captured_touch=1;
+                        if(tr_close_hit(now.px,now.py))campaign.show_message=0;
+                    }else if(hud_view_tab(now.px,now.py)){
+                        /* Consume this entire press, including any drag after
+                         * the view changes. The next press can switch back. */
+                        console_open=!console_open;
+                        captured_touch=1;
+                    }else if(!console_open){
+                        int slot=hud_touch_slot(now.px,now.py);
+                        if(slot==HUD_TRANSLATOR_SLOT && campaign.has_translator){
+                            campaign.show_message=1;captured_touch=1;
+                        }else if(slot==HUD_FLARE_SLOT && campaign.items.amount[ITEM_FLARE]){
+                            campaign_throw_flare(&campaign,&campaign_player,&retail_camera);
+                            captured_touch=1;
+                        }else if(slot>=HUD_WEAPONS && campaign.items.amount[slot-HUD_WEAPONS]){
+                            if(!retail_camera.paused && !campaign.dead)campaign_toggle_item(&campaign,slot-HUD_WEAPONS);
+                            captured_touch=1;
+                        }else if(slot>=0 && slot<2 && (combat.owned&(1u<<slot))){
+                            captured_touch=1;
+                            if(combat.weapon!=slot && !retail_camera.paused && !campaign.dead)touch_change=1;
+                        }
+                    }
+                }
+                if(captured_touch)touching=0;
+                else{
+                    if(touching){turn+=(now.px-previous.px)*.008f;look-=(now.py-previous.py)*.006f;}
+                    previous=now;touching=1;
+                }
+            }else
+#endif
+#if defined(HAVE_AUDIO) && !defined(HAVE_CAMPAIGN)
+            if (now.py>170 && now.px>192) {
+                if (down&KEY_TOUCH) {
+                    music_muted=!music_muted;
+                }
+                touching=0;
+            } else
+#endif
+            {
+                if (touching) { turn+=(now.px-previous.px)*.008f; look-=(now.py-previous.py)*.006f; }
+                previous=now;
+                touching=1;
+            }
+        } else touching=0;
+        if (show_bsp) {
+#ifdef HAVE_CAMPAIGN
+            if ((down&KEY_START) && (held&KEY_SELECT)) {
+                switch_campaign_map(current_map^1,NULL);touching=0;last_simulation_vblank=vblank_counter;continue;
+            }
+#endif
+#ifdef HAVE_BSP
+            int reset=(down&KEY_SELECT) && (held&KEY_L) && (held&KEY_R);
+            if (reset) {
+                scene_reset(&bsp_scene,&retail_camera);
+#ifdef HAVE_CAMPAIGN
+                player_reset(&campaign_player,&bsp_scene,loaded_map.unit_scale_q16);
+#ifdef HAVE_ACTOR_AUDIO
+                campaign_audio_reset();
+                start_map_music();
+#endif
+                campaign_release(&campaign);campaign_init(&campaign,&loaded_map,0);
+                prepare_model_lights();
+#ifdef HAVE_ACTOR_AUDIO
+                audio_prepare_map();
+#endif
+                campaign_player.dynamic_open=campaign_open;campaign_player.dynamic_context=&campaign;
+                campaign_player.health=current_map ? 100 : 12;
+                retail_camera.pitch=current_map ? bsp_scene.pitch : 8192;
+                player_camera(&campaign_player,&retail_camera);combat_campaign_reset(&combat);
+                reset_fps();
+#ifdef HAVE_WEAPONS
+                release_automag();
+#endif
+#else
+                combat_reset(&combat);
+#endif
+            }
+            if (down&KEY_START) {
+                retail_camera.paused=!retail_camera.paused;
+            }
+#ifdef HAVE_AUDIO
+            sync_music_volume(retail_camera.paused);
+#endif
+            for (unsigned tick=0;tick<simulation_ticks;tick++) {
+#ifdef HAVE_CAMPAIGN
+                unsigned physics_start=TIMER_DATA(0);
+#endif
+#ifdef HAVE_AUDIO
+                int32_t old_x=retail_camera.position[0],old_z=retail_camera.position[2];
+#endif
+#ifdef HAVE_CAMPAIGN
+#ifdef HAVE_AUDIO
+                int old_health=campaign_player.health,old_vertical=campaign_player.velocity[1];unsigned old_landings=campaign_player.landings;
+#endif
+                player_tick(&campaign_player,&bsp_scene,&retail_camera,!!(held&KEY_UP)-!!(held&KEY_DOWN),
+                            !!(held&KEY_RIGHT)-!!(held&KEY_LEFT),tick==0 && !!(down&KEY_B),
+                            (int)((key_turn+(turn-key_turn)/simulation_ticks)*5215.189f),
+                            (int)(look/simulation_ticks*5215.189f));
+                tick_weapon_bob();
+                campaign_tick(&campaign,&campaign_player,&combat,&retail_camera);
+#ifdef HAVE_WEAPONS
+                if((combat.owned&2) && !mag_model){
+                    if((int)(campaign.ticks-mag_retry_tick)>=0 || campaign.ticks<2){
+                        acquire_automag();mag_retry_tick=mag_model?0:campaign.ticks+60;
+                    }
+                }
+#endif
+#ifdef HAVE_AUDIO
+                if(campaign_player.landings!=old_landings){
+                    int speed=(int)(-(int64_t)old_vertical*60/campaign_player.scale);
+                    if(speed>103){mmEffect(SFX_PLAYER_LAND);audio_landings++;}
+                    if(speed>423)player_voice(SFX_PLAYER_LAND_GRUNT,1);
+                }
+                static unsigned last_pain;
+                if(old_health>0 && campaign_player.health<=0){player_voice(SFX_PLAYER_DEATH,2);audio_deaths++;}
+                else if(campaign_player.health<old_health && (!last_pain || campaign.ticks-last_pain>=18)){
+                    int damage=old_health-campaign_player.health;
+                    player_voice(damage<8?SFX_PLAYER_PAIN1:damage<25?SFX_PLAYER_PAIN2:SFX_PLAYER_PAIN3,damage<8?4:damage<25?8:16);last_pain=campaign.ticks;audio_pain++;
+                }
+                if (campaign.pickup_sound) {
+                    const unsigned sounds[]={0,SFX_HEALTH_PICKUP,SFX_WEAPON_PICKUP,SFX_ARMOR_PICKUP,SFX_TRANSLATOR_MESSAGE,SFX_INVENTORY_PICKUP,SFX_SUIT_PICKUP};
+                    mmEffect(sounds[campaign.pickup_sound]);
+                }
+#endif
+#else
+                scene_tick(&bsp_scene,&retail_camera,!!(held&KEY_UP)-!!(held&KEY_DOWN),
+                           !!(held&KEY_RIGHT)-!!(held&KEY_LEFT),!!(held&KEY_Y)-!!(held&KEY_B),
+                           (int)((key_turn+(turn-key_turn)/simulation_ticks)*5215.189f),
+                           (int)(look/simulation_ticks*5215.189f));
+#endif
+#ifdef HAVE_CAMPAIGN
+                int event=campaign_weapon_tick(&campaign,&combat,&bsp_scene,&retail_camera,!!(fire_keys&KEY_L),!!(fire_keys&KEY_R),tick==0 && (touch_change || !!(down&KEY_SELECT)) && !reset);
+#else
+                int event=combat_tick(&combat,&bsp_scene,&retail_camera,!!(held&KEY_A),
+                                      tick==0 && !!(down&KEY_SELECT) && !reset);
+#endif
+#ifdef HAVE_CAMPAIGN
+                if(event==1)campaign_shot(&campaign,&combat,combat.weapon ? 17 : 15);
+#endif
+#ifdef HAVE_AUDIO
+                #ifdef HAVE_CAMPAIGN
+                if(event==1 && combat.weapon && mag_sounds[0])mmEffect(SFX_MAG_SHOT);
+                if(event==2 && combat.weapon && mag_sounds[1])mmEffect(SFX_WEAPON_SELECT);
+#else
+                if (event==1 && combat.weapon) mmEffect(SFX_MAG_SHOT);
+                if (event==2 && combat.weapon) mmEffect(SFX_WEAPON_SELECT);
+#endif
+#ifdef HAVE_CAMPAIGN
+                dispersion_audio();
+                campaign.impact_sound=0;
+                static unsigned heard_jumps;
+                if(campaign_player.jumps!=heard_jumps){heard_jumps=campaign_player.jumps;mmEffect(SFX_PLAYER_JUMP);}
+#endif
+                static unsigned step_tick=0;
+                if ((old_x!=retail_camera.position[0] || old_z!=retail_camera.position[2])
+#ifdef HAVE_CAMPAIGN
+                    && campaign_player.grounded
+#endif
+                    ) {
+                    if (++step_tick%24==0) {
+#ifdef HAVE_CAMPAIGN
+                        const unsigned steps[]={SFX_STONE_STEP1,SFX_STONE_STEP2,SFX_STONE_STEP3};mmEffect(steps[(step_tick/24)%3]);
+#else
+                        mmEffect(SFX_METAL_STEP);
+#endif
+                    }
+                }
+#endif
+                #ifdef HAVE_ACTOR_AUDIO
+                campaign_audio_tick(retail_camera.paused);
+                #endif
+                (void)event;
+#ifdef HAVE_CAMPAIGN
+                profile_physics=timer_elapsed(physics_start);
+                sample.simulation+=profile_physics;
+#endif
+            }
+#endif
+#ifdef HAVE_CAMPAIGN
+            if (*campaign.travel_url) {
+                char url[128],portal[64]={0};strncpy(url,campaign.travel_url,sizeof(url)-1);url[127]=0;
+                char *tag=strchr(url,'#');
+                if (tag) { *tag++=0;char *options=strchr(tag,'?');if(options)*options=0;strncpy(portal,tag,sizeof(portal)-1); }
+                campaign.travel_url[0]=0;
+                if (!strcasecmp(url,"nyleve")) { switch_campaign_map(1,portal);last_simulation_vblank=vblank_counter; }
+            }
+            if (vblank_counter-last_campaign_render<2) continue;
+            last_campaign_render=vblank_counter;
+#endif
+#ifdef HAVE_CAMPAIGN
+            SceneCamera aim_camera=retail_camera;
+            if(campaign.shake_ticks && !retail_camera.paused){int shake=(int)((campaign.ticks*1103515245u+12345u)>>16)&511;retail_camera.pitch+=(shake-256)*campaign.shake_magnitude/2000;}
+#endif
+            bsp_view();
+#ifdef HAVE_CAMPAIGN
+            retail_camera=aim_camera;
+#endif
+            continue;
+        }
+        if (down&KEY_A) { show_package=!show_package; consoleClear(); }
+        if (down&KEY_SELECT) world_reset(&w);
+        if (down&KEY_START) w.paused=!w.paused;
+#ifdef HAVE_AUDIO
+        sync_music_volume(w.paused);
+#endif
+        world_tick(&w,!!(held&KEY_UP)-!!(held&KEY_DOWN),
+                   !!(held&KEY_RIGHT)-!!(held&KEY_LEFT),turn,look);
+        render(&w);
+        if (frame++%6==0) {
+            if (show_package) package_hud(); else hud(&w);
+        }
+    }
+}
