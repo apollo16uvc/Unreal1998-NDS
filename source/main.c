@@ -176,7 +176,12 @@ unsigned menu_clock(void){return vblank_counter;}
 static volatile unsigned profile_physics,profile_visibility,profile_submission;
 static unsigned timer_elapsed(unsigned start) { return ((unsigned)TIMER_DATA(0)-start)&65535; }
 #endif
-static void on_vblank(void) { vblank_counter++; }
+static void on_vblank(void) {
+    vblank_counter++;
+#ifdef HAVE_GAME_MENU
+    loading_tick();
+#endif
+}
 static unsigned fps_start,fps_frames,fps;
 #ifdef HAVE_CAMPAIGN
 #include "translator.h"
@@ -199,7 +204,11 @@ static void reset_fps(void) {
 #include "soundbank_bin.h"
 #endif
 #include "music_fade.h"
+#ifdef HAVE_GAME_MENU
+#define music_muted menu_settings.muted
+#else
 static int music_muted;
+#endif
 static MusicFade music_fade;
 
 static void apply_music(int section,int paused) {
@@ -592,9 +601,7 @@ static void audio_init(void) {
     mmLoadEffect(SFX_TRANSLATOR_MESSAGE);mmLoadEffect(SFX_INVENTORY_PICKUP);
 #endif
     mmSetEffectsVolume(768);
-#ifdef HAVE_GAME_MENU
-    mmStart(MOD_FLIGHT,MM_PLAY_LOOP);
-#else
+#ifndef HAVE_GAME_MENU
     start_map_music();
 #endif
 }
@@ -2362,10 +2369,36 @@ static RENDER_HOT unsigned draw_flash(unsigned i,unsigned shade,int half_uv,int 
 
 
 static unsigned world_saved;
+/* Strip adjacency is fixed by the map, UVs and lighting tags. Use the
+ * build-time copy when present. Keep the original scan for custom maps. */
+static int load_world_links(unsigned faces){
+    FILE *f=fopen(current_map?"nitro:/maps/nyleve.links":"nitro:/maps/vortex.links","rb");
+    if(!f)return 0;
+    int ok=fread(world_links,1,faces,f)==faces;
+    unsigned count=0;
+    if(ok){
+        for(unsigned i=0;i<faces;i++)if(world_links[i] && world_links[i]<16)count++;
+        if(count){
+            unsigned words=(faces+STRIP_BLOCK-1)/STRIP_BLOCK+count;
+            wide_links=malloc(words*sizeof(*wide_links));
+            ok=wide_links && fread(wide_links,sizeof(*wide_links),words,f)==words;
+            for(unsigned i=0;ok && i<faces;i++){
+                unsigned code=world_links[i];
+                if(code && code<16 && (unsigned)wide_links[i/STRIP_BLOCK]+code>words)ok=0;
+            }
+        }
+    }
+    fclose(f);
+    if(!ok){
+        free(wide_links);wide_links=NULL;
+        memset(world_links,0,faces);
+    }
+    return ok;
+}
 static void index_world_links(void){
     const Scene *s=&bsp_scene;
     world_links=calloc(s->triangle_count,1);
-    if(!world_links)return;
+    if(!world_links || load_world_links(s->triangle_count))return;
     unsigned panel=lighting.count?lighting.panel:s->triangle_count;
     _Static_assert(SCENE_DRAW_LIMIT>=1280,"strip index scratch");
     unsigned count=strip_index(s,lighting.corners,panel,world_links,sorted_triangles);
@@ -2959,8 +2992,14 @@ static int open_campaign_map(int index) {
     memset(prop_lights,0,sizeof(prop_lights));
 #endif
     light_close(&lighting);
+#ifdef HAVE_GAME_MENU
+    loading_progress(25);
+#endif
     const char *path=index ? "nitro:/maps/nyleve.uds" : "nitro:/maps/vortex.uds";
     if (!(loaded_map.allocation ? map_file_reload_resident(&loaded_map,path) : map_file_load_resident(&loaded_map,path))) return 0;
+#ifdef HAVE_GAME_MENU
+    loading_progress(42);
+#endif
     loaded_map.scene.far_clip+=(loaded_map.scene.far_clip*15+50)/100;
     bsp_scene=loaded_map.scene;scene_occlusion_reset();
     grid_close(&grid);
@@ -3044,6 +3083,9 @@ static void switch_campaign_map(int next,const char *portal) {
         printf("Map load failed.\n");
         while (1) swiWaitForVBlank();
     }
+#ifdef HAVE_GAME_MENU
+    loading_progress(65);
+#endif
     textures_init();
 #ifdef HAVE_SURFACE_DETAIL
     detail_init();
@@ -3056,6 +3098,9 @@ static void switch_campaign_map(int next,const char *portal) {
         printf("Cannot place campaign player.\n");while(1)swiWaitForVBlank();
     }
     prepare_model_lights();
+#ifdef HAVE_GAME_MENU
+    loading_progress(90);
+#endif
     campaign.skill=skill;campaign.items=items;campaign.armor_absorption=armor_absorption;
     campaign_player.health=health;campaign_player.armor=armor;
     campaign_player.dynamic_open=campaign_open;campaign_player.dynamic_context=&campaign;
@@ -3090,6 +3135,7 @@ static void switch_campaign_map(int next,const char *portal) {
 static void load_checkpoint(Snapshot *save){
     unsigned map=save_map(save);
     if(map!=(unsigned)current_map)switch_campaign_map(map,NULL);
+    loading_progress(82);
     if(save_restore(save,&campaign,&campaign_player,&combat,&retail_camera)){
         scene_generation++;
         scene_occlusion_reset();
@@ -3165,8 +3211,8 @@ int main(void) {
     TIMER_DATA(0)=0;TIMER_CR(0)=TIMER_ENABLE|TIMER_DIV_1024;
     int mounted=nitroFSInit(NULL);
 #ifdef HAVE_GAME_MENU
-    storage_init(&menu_settings);
     if(mounted)loading_begin("Loading","UNREAL");
+    storage_init(&menu_settings);
 #endif
     if (!mounted || !open_campaign_map(0)) {
 #ifdef HAVE_GAME_MENU
@@ -3177,9 +3223,15 @@ int main(void) {
     }
 #endif
 #ifdef HAVE_TEXTURES
+#ifdef HAVE_GAME_MENU
+    loading_progress(65);
+#endif
     textures_init();
 #endif
 #ifdef HAVE_WEAPONS
+#ifdef HAVE_GAME_MENU
+    loading_progress(73);
+#endif
     weapons_init();
 #ifdef HAVE_SURFACE_DETAIL
     detail_init();
@@ -3199,13 +3251,18 @@ int main(void) {
 #endif
 #endif
 #ifdef HAVE_AUDIO
+#ifdef HAVE_GAME_MENU
+    loading_progress(81);
+#endif
     audio_init();
 #endif
 #if defined(HAVE_UNREAL_HUD) && defined(HAVE_CAMPAIGN)
 #ifdef HAVE_GAME_MENU
-    loading_end();
+    loading_progress(86);
+    hud_ready=loading_init_hud();
+#else
+    hud_ready=unreal_hud_init(NULL,NULL);
 #endif
-    hud_ready=unreal_hud_init();
     if(hud_ready){
         console_open=0; /* Start with touch inventory. */
         /* GFX_VIEWPORT uses bottom-origin Y. BG tile maps use top-origin Y. */
@@ -3219,6 +3276,9 @@ int main(void) {
     scene_reset(&bsp_scene,&retail_camera);
 #ifdef HAVE_CAMPAIGN
     if (!player_reset(&campaign_player,&bsp_scene,loaded_map.unit_scale_q16) || !campaign_init(&campaign,&loaded_map,0)) {
+#ifdef HAVE_GAME_MENU
+        loading_end();
+#endif
         printf("Cannot initialize campaign player.\n");while(1)swiWaitForVBlank();
     }
 #ifdef HAVE_ACTOR_AUDIO
@@ -3252,7 +3312,10 @@ int main(void) {
     Snapshot *save=NULL;
     choose_game(0,&save);
     apply_distance();
-    if(!save)loading_begin("Loading","VORTEX RIKERS");
+    if(!save){
+        loading_begin("Loading","VORTEX RIKERS");
+        loading_progress(70);
+    }
     campaign.skill=menu_settings.skill;
     console_open=menu_settings.stats;
 #ifdef HAVE_AUDIO
@@ -3313,6 +3376,9 @@ int main(void) {
 #ifdef HAVE_AUDIO
         if((down&KEY_X) && (held&KEY_R) && !(held&KEY_L)){
             music_muted=!music_muted;down&=~KEY_X;
+#ifdef HAVE_GAME_MENU
+            settings_write(&menu_settings);
+#endif
         }
 #endif
         if ((down&KEY_X) && (held&KEY_L) && !(held&KEY_R) && campaign.items.amount[ITEM_FLARE]) {
@@ -3351,6 +3417,10 @@ int main(void) {
                         /* Consume this entire press, including any drag after
                          * the view changes. The next press can switch back. */
                         console_open=!console_open;
+#ifdef HAVE_GAME_MENU
+                        menu_settings.stats=console_open;
+                        settings_write(&menu_settings);
+#endif
                         captured_touch=1;
                     }else if(!console_open){
                         int slot=hud_touch_slot(now.px,now.py);

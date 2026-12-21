@@ -47,7 +47,7 @@ $(SFX_FILES) $(SFX_HEADER) &: tools/prepare_sfx.py prebuilt/monster_alert.wav $(
 MENU_SOUNDS := prebuilt/menu_move.wav prebuilt/menu_enter.wav prebuilt/thunder.wav prebuilt/flight_mflare2.wav prebuilt/flight_swmp10.wav prebuilt/flight_wind01.wav
 build/game_menu.o: build/audio/soundbank.h source/menu_state.h
 build/main.o build/game_menu.o build/save_game.o: source/game_menu.h source/save_game.h source/campaign.h
-build/unreal_hud.o build/game_menu.o: source/sights.h
+build/unreal_hud.o build/game_menu.o: source/sights.h source/unreal_hud.h source/game_menu.h
 build/game_menu.o build/diagnostics.o: prebuilt/intro75_sizes.h
 build/game_menu.o: source/flyby.h source/sky63.h source/actors71.h source/torch66.h prebuilt/sky75.h
 build/audio/soundbank.bin: prebuilt/flight.it $(MUSIC_FILES) $(SFX_FILES) $(MENU_SOUNDS) Makefile
@@ -66,9 +66,10 @@ endif
 ifneq ($(wildcard build/nitrofs/maps/vortex.uds),)
 CFLAGS_ARM += -DHAVE_CAMPAIGN -DHAVE_BSP -DHAVE_TEXTURES -Ibuild
 NITRO_ARGS := -d build/nitrofs
-build/nitrofs/textures/menu.bin: prebuilt/menu76.bin
+build/game_menu.o: prebuilt/menu79.h source/menu_water.h
+build/nitrofs/textures/menu.bin: prebuilt/menu76.bin prebuilt/menu79.panel tools/menu79.py
 	@mkdir -p $(@D)
-	cp $< $@
+	python3 tools/menu79.py
 AUDIO_OBJS :=
 build/nitrofs/soundbank.bin: build/audio/soundbank.bin
 	@test $< -ef $@ || ln -f $< $@ || cp $< $@
@@ -77,7 +78,10 @@ build/nitrofs/maps/vortex.pvs: build/nitrofs/maps/vortex.uds build/vortex_props.
 build/main.o: source/vortex_lighting.h source/mover_strips.h source/world_strips.h source/visibility_budget.h
 build/nitrofs/maps/vortex.lit: build/nitrofs/maps/vortex.uds prebuilt/vortex.lit.gz tools/prepare_lighting.py
 	python3 tools/prepare_lighting.py
-NITRO_DEPS := build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
+build/nitrofs/maps/vortex.links: build/nitrofs/maps/vortex.lit
+build/nitrofs/maps/%.links: build/nitrofs/maps/%.uds prebuilt/%78.links source/world_strips.h tools/prepare_world_links.py
+	python3 tools/prepare_world_links.py $*
+NITRO_DEPS := build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
 endif
 ifneq ($(wildcard build/vortex_props.h),)
 CFLAGS_ARM += -DHAVE_VORTEX_PROPS

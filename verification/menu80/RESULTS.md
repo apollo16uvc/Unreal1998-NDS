@@ -1,0 +1,1 @@
+The flyby opens with the main menu. Tap Stats or press Select for diagnostics. Tap again to return. The previous flyby screen selection is ignored on startup. Other settings remain persistent when storage is available.

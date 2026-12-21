@@ -17,7 +17,7 @@ static int read_art(const char *file,void *buffer,size_t bytes) {
     int ok=fread(buffer,1,bytes,stream)==bytes;
     fclose(stream);return ok;
 }
-int unreal_hud_init(void) {
+int unreal_hud_init(unsigned short *staged,const unsigned short *palette) {
     unsigned char *upload=malloc(TOUCH_TILE_BYTES>STATUS_BYTES?TOUCH_TILE_BYTES:STATUS_BYTES);
     if(!upload)return 0;
     int ok=read_art("nitro:/textures/hud.bin",upload,STATUS_BYTES);
@@ -35,10 +35,16 @@ int unreal_hud_init(void) {
     if(ok){
         /* HUD and console share bank H and the sub-engine palette. */
         background=bgInitSub(1,BgType_Text8bpp,BgSize_T_256x256,5,0);
-        memcpy(console_colors,BG_PALETTE_SUB,sizeof(console_colors));
-        DC_FlushRange(upload,TOUCH_TILE_BYTES);
-        dmaCopy(upload,(u8 *)bgGetGfxPtr(background)+TILE_OFFSET*64,TOUCH_TILE_BYTES);
-        bgHide(background);bgShow(status_bg);
+        bgHide(background);
+        // Keep bank H displaying the loader. Prepare the hidden gameplay
+        // tiles directly in the menu's existing bank backup.
+        memcpy(console_colors,palette?palette:BG_PALETTE_SUB,sizeof(console_colors));
+        if(staged)memcpy((u8 *)staged+TILE_OFFSET*64,upload,TOUCH_TILE_BYTES);
+        else{
+            DC_FlushRange(upload,TOUCH_TILE_BYTES);
+            dmaCopy(upload,(u8 *)bgGetGfxPtr(background)+TILE_OFFSET*64,TOUCH_TILE_BYTES);
+        }
+        bgShow(status_bg);
     }
     free(upload);return ok;
 }

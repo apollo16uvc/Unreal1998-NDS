@@ -1,4 +1,22 @@
-# Unreal DS revision 77
+# Unreal DS revision 80
+
+Build with `python3 rebuild.py 80 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R80 controls and verification](verification/menu80/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 79
+
+Build with `python3 rebuild.py 79 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R79 controls and verification](verification/menu79/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 78
+
+Build with `python3 rebuild.py 78 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R78 controls and verification](verification/menu78/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 77
 
 Build with `python3 rebuild.py 77 --inputs inputs.zip` from the extracted project directory.
 Add `--native` for the pinned local SDK. See [R77 controls and verification](verification/menu77/RESULTS.md).

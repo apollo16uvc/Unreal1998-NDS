@@ -84,6 +84,7 @@ fail:
     return 0;
 }
 
+#ifndef LIGHT_LOAD_ONLY
 /* UnLight.cpp spatial_Rotor and spatial_FastWave. The offline bake
  * handles position, shadows and the steady core of each fan. Evaluate
  * opposite phases together. No new per-vertex trig or light passes. */
@@ -151,4 +152,5 @@ static inline unsigned light_color(const WorldLighting *l,unsigned tag) {
     }while(!(slot&32768));
     return (r>=2048?31:r>>6) | ((g>=2048?31:g>>6)<<5) | ((b>=2048?31:b>>6)<<10);
 }
+#endif
 #endif

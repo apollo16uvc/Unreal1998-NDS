@@ -88,10 +88,10 @@ static void title_strip(Screen *v,int strip){
     }
 }
 
+#include "menu_water.h"
 static void prepare_palettes(Screen *v){
     static const u16 base[]={
-        0,RGB15(1,1,0),RGB15(2,2,1),RGB15(3,3,1),RGB15(4,4,2),
-        RGB15(5,5,3),RGB15(5,6,5),RGB15(7,7,6),RGB15(9,9,8),
+        METAL_RAMP,
         RGB15(1,4,0),RGB15(1,7,0),RGB15(2,10,1),RGB15(3,14,1),
         RGB15(4,17,2),RGB15(7,22,4),RGB15(17,26,14)
     };
@@ -178,6 +178,10 @@ static void draw_touch(Screen *v,const MenuState *s){
         large(v,x,y,row->label,level);
         int *value=menu_slider(&menu_settings,a);
         if(value){
+            if(a==MUSIC && menu_settings.muted){
+                label(v,149,y+6,"Muted",selected==i);
+                continue;
+            }
             for(int j=0;j<9;j++){
                 int l=147+9*j;
                 for(int b=0;b<8;b++)for(int k=0;k<8;k++)
@@ -224,6 +228,35 @@ static void upload(const void *src,void *dst,unsigned bytes){
  * normally carries the inventory and console, so restore all 32 KiB. */
 static Screen *loading;
 static unsigned load_start,load_mode,load_bg;
+enum { BAR_STEPS=80 };
+static volatile unsigned load_goal,load_fill;
+static int boot_panel;
+int loading_init_hud(void){
+    return unreal_hud_init(loading?loading->saved_sub:NULL,loading?loading->saved_pal:NULL);
+}
+void loading_progress(unsigned percent){
+    if(!loading)return;
+    unsigned goal=percent*BAR_STEPS/100;
+    if(goal>load_goal && goal<=BAR_STEPS)load_goal=goal;
+}
+// Update two pixels at a time with aligned 16-bit VRAM writes. Animate in VBlank even while
+// NitroFS is busy. No filesystem, allocation or DMA work in this callback.
+void loading_tick(void){
+    unsigned end=load_goal,i=load_fill;
+    if(i>=end)return;
+    unsigned step=1;
+    if(end==BAR_STEPS)step=6;
+    else if(!boot_panel && end-i>10)step=4;
+    for(unsigned n=0;n<step && i<end;n++,i++){
+        volatile u16 *dst=BG_GFX_SUB+(14*32+6+i/4)*16+(i%4)/2;
+        unsigned shift=(i&1)*8;
+        for(unsigned row=0;row<4;row++){
+            unsigned color=(15-row)*0x11;
+            dst[2*row]=(dst[2*row]&~(255u<<shift))|(color<<shift);
+        }
+    }
+    load_fill=i;
+}
 void loading_begin(const char *action,const char *map){
     if(loading)return;
     Screen *v=calloc(1,sizeof(*v));
@@ -233,16 +266,14 @@ void loading_begin(const char *action,const char *map){
     if(f)fclose(f);
     if(!ok){free(v);return;}
     loading=v;
+    boot_panel=!strcmp(map,"UNREAL");
     prepare_palettes(v);
     memcpy(v->tiles,v->art.panel,sizeof(v->tiles));
     for(int i=0;i<NTILES;i++)v->map[i]=i;
     large(v,128-width(v,map)/2,80,map,2);
     label(v,128-4*(int)strlen(action),58,action,1);
-    for(int i=0;i<151;i++){
-        int dx=i-75;
-        dot(v,53+i,113,dx%5?11:13);
-        if(dx>=-3 && dx<=3)for(int j=-3;j<=3;j++)if(abs(j)+abs(dx)<=3)dot(v,53+i,113+j,15);
-    }
+    for(int x=46;x<210;x++)for(int y=110;y<118;y++)
+        dot(v,x,y,y==110 || x==46?6:y==117 || x==209?4:1);
     load_mode=REG_DISPCNT_SUB;load_bg=REG_BG0CNT_SUB;
     memcpy(v->saved_sub,BG_GFX_SUB,sizeof(v->saved_sub));
     memcpy(v->saved_pal,BG_PALETTE_SUB,sizeof(v->saved_pal));
@@ -253,20 +284,42 @@ void loading_begin(const char *action,const char *map){
     REG_BG0CNT_SUB=12<<8;
     REG_DISPCNT_SUB=MODE_0_2D|DISPLAY_BG0_ACTIVE;
     load_start=menu_clock();
+    load_fill=0;
+    loading_progress(18);
+}
+static void play_title(void){
+#ifdef HAVE_AUDIO
+    mmStart(MOD_FLIGHT,MM_PLAY_LOOP);
+    mmSetModuleVolume(menu_settings.muted?0:MUSIC_FULL*menu_settings.music/8);
+#endif
+}
+static void loading_finish(int title){
+    load_goal=BAR_STEPS;
+    do{swiWaitForVBlank();diagnostics_poll();}while(load_fill<BAR_STEPS || menu_clock()-load_start<17);
+    // Allow for Maxmod buffering. Queue the module only after
+    // the first castle draw, while the completed bar is still visible.
+    if(title){swiWaitForVBlank();play_title();}
+    swiWaitForVBlank();
+    load_goal=0;
+    loading=NULL;
 }
 void loading_end(void){
-    if(!loading)return;
-    do{swiWaitForVBlank();diagnostics_poll();}while(menu_clock()-load_start<18);
-    upload(loading->saved_sub,BG_GFX_SUB,sizeof(loading->saved_sub));
-    upload(loading->saved_pal,BG_PALETTE_SUB,sizeof(loading->saved_pal));
+    Screen *v=loading;
+    if(!v)return;
+    loading_finish(0);
+    upload(v->saved_sub,BG_GFX_SUB,sizeof(v->saved_sub));
+    upload(v->saved_pal,BG_PALETTE_SUB,sizeof(v->saved_pal));
     REG_BG0CNT_SUB=load_bg;REG_DISPCNT_SUB=load_mode;
-    free(loading);loading=NULL;
+    free(v);
 }
 int game_menu(int playing,unsigned *target_map){
     MenuState state;
     menu_open(&state,playing);
-    MenuSettings saved=menu_settings;
-    Screen *v=calloc(1,sizeof(*v));
+    // Reuse the boot panel and its VRAM backup. The flyby has very
+    // little free memory and must not allocate a second screen.
+    int boot=!playing && loading;
+    Screen *v=boot?loading:calloc(1,sizeof(*v));
+    if(boot)loading_progress(92);
     if(!v)return playing?MENU_RESUME:MENU_NEW;
     FILE *f=fopen("nitro:/textures/menu.bin","rb");
     int art=f && fread(&v->art,sizeof(v->art),1,f)==1;
@@ -284,7 +337,12 @@ int game_menu(int playing,unsigned *target_map){
         fread(&fly->queue.actors,sizeof(FlightActors),1,f)==1 &&
         fread((u8 *)fly->queue.lists[0].list+INTRO_PALETTE_BYTES,ACTOR_TEXTURE_BYTES+ACTOR_PALETTE_BYTES,1,f)==1;
     if(f)fclose(f);
-    if(!art){free(fly);free(v);return playing?MENU_RESUME:MENU_NEW;}
+    if(!art){
+        free(fly);
+        if(boot)loading_end();else free(v);
+        return playing?MENU_RESUME:MENU_NEW;
+    }
+    if(boot)loading_progress(97);
 #ifdef HAVE_AUDIO
     static int loaded_move,loaded_enter;
     if(!loaded_move)loaded_move=!mmLoadEffect(SFX_MENU_MOVE);
@@ -294,8 +352,8 @@ int game_menu(int playing,unsigned *target_map){
     prepare_palettes(v);
     for(int tile=0;tile<NTILES;tile++)v->map[tile]=tile;
     for(int i=0;i<36;i++)fire_step(v);
-    u32 main_mode=REG_DISPCNT,sub_mode=REG_DISPCNT_SUB;
-    u16 console=REG_BG0CNT_SUB,backdrop=BG_PALETTE[0];
+    u32 main_mode=REG_DISPCNT,sub_mode=boot?load_mode:REG_DISPCNT_SUB;
+    u16 console=boot?load_bg:REG_BG0CNT_SUB,backdrop=BG_PALETTE[0];
 
     draw_touch(v,&state);
     if(fly && state.page==ROOT)label(v,178,176,"[Stats]",1);
@@ -306,10 +364,9 @@ int game_menu(int playing,unsigned *target_map){
     u16 *tex=VRAM_C+INTRO_C/2,*pal=VRAM_E+INTRO_E/2;
     swiWaitForVBlank();
     swiWaitForVBlank();
-    /* Display mode 0 forces white. Keep both engines on a black backdrop
-     * while switching banks, with no background layers enabled. */
+    // Leave the lower LCD on the boot panel until the castle is ready.
     if(fly)REG_DISPCNT=MODE_0_2D;
-    REG_DISPCNT_SUB=MODE_0_2D;
+    if(!boot)REG_DISPCNT_SUB=MODE_0_2D;
     if(fly){
         BG_PALETTE[0]=0;
         glClearColor(0,0,0,31);
@@ -318,14 +375,13 @@ int game_menu(int playing,unsigned *target_map){
         memcpy(fly->saved_tex,tex,sizeof(fly->saved_tex));
         memcpy(fly->saved_palette,pal,sizeof(fly->saved_palette));
     }
-    memcpy(v->saved_sub,BG_GFX_SUB,sizeof(v->saved_sub));
-    memcpy(v->saved_pal,BG_PALETTE_SUB,sizeof(v->saved_pal));
-    upload(v->pal,BG_PALETTE_SUB,sizeof(v->pal));
-    upload(v->map,BG_GFX_SUB+12288,sizeof(v->map));
-    REG_BG0CNT_SUB=12<<8;
+    if(!boot){
+        memcpy(v->saved_sub,BG_GFX_SUB,sizeof(v->saved_sub));
+        memcpy(v->saved_pal,BG_PALETTE_SUB,sizeof(v->saved_pal));
+    }
     const Intro *intro=fly?(const Intro *)(fly->castle+1):NULL;
     unsigned start=menu_clock(),last=start;
-    int stats=fly!=NULL;
+    int stats=0; // Diagnostics are temporary. Always open the menu first.
     DiagnosticSample perf={0};
     unsigned window=start,frames=0;
     if(fly){
@@ -372,13 +428,15 @@ int game_menu(int playing,unsigned *target_map){
         glViewport(0,0,255,191);
 #ifdef HAVE_AUDIO
         // Apply the title mix before the first input, including a hands-off loop.
-        mmSetModuleVolume(MUSIC_FULL*menu_settings.music/8);
+        mmSetModuleVolume(menu_settings.muted?0:MUSIC_FULL*menu_settings.music/8);
         mmSetEffectsVolume(menu_settings.sound*128);
         ambience_start();
 #endif
         castle_draw(intro,&fly->queue,&fly->sky,0,1);
     }
+    if(boot)loading_finish(1);
     if(stats){
+        upload(v->saved_pal,BG_PALETTE_SUB,sizeof(v->saved_pal));
         upload(v->saved_sub,BG_GFX_SUB,sizeof(v->saved_sub));
         REG_BG0CNT_SUB=console;
         consoleClear();
@@ -386,18 +444,42 @@ int game_menu(int playing,unsigned *target_map){
         perf.free_ram=menu_free_ram();
         diagnostics_sample(&perf);
         diagnostics_draw(menu_console(),&perf);
-    }else upload(v->tiles,BG_GFX_SUB,sizeof(v->tiles));
-    swiWaitForVBlank();
+    }else{
+        upload(v->pal,BG_PALETTE_SUB,sizeof(v->pal));
+        upload(v->tiles,BG_GFX_SUB,sizeof(v->tiles));
+        upload(v->map,BG_GFX_SUB+12288,sizeof(v->map));
+        REG_BG0CNT_SUB=12<<8;
+    }
+    if(!boot)swiWaitForVBlank();
     REG_DISPCNT_SUB=MODE_0_2D|DISPLAY_BG0_ACTIVE;
-    if(fly)REG_DISPCNT=MODE_0_3D|DISPLAY_BG0_ACTIVE;
+    if(fly){
+        REG_DISPCNT=MODE_0_3D|DISPLAY_BG0_ACTIVE;
+        start=last=window=menu_clock();
+        if(!boot)play_title();
+    }
     setBrightness(1,(menu_settings.brightness-4)*2);
+    MenuWater *water=calloc(1,sizeof(*water));
+    if(water)menu_water_init(water);
+    unsigned wet_clock=menu_clock();
     int dirty=0,strip=0,result=0;
     while(!result){
+        // A capped flyby submits on alternate refreshes. Use the other
+        // refresh for the lower LCD, giving input changes priority.
+        unsigned clock=menu_clock();
+        int wet=water && !dirty && !stats && clock-wet_clock>=4 &&
+                (!fly || render_interval()==1 || clock!=last);
+        if(wet){
+            wet_clock=clock;
+            menu_water_tick(water);
+            menu_water_draw(v,water);
+        }
         if(dirty){
+            if(water)water->changed=0;
             draw_touch(v,&state);
             if(fly && state.page==ROOT)label(v,178,176,"[Stats]",1);
             setBrightness(1,(menu_settings.brightness-4)*2);
-        }else if(fly){
+        }
+        if(fly && !wet && !dirty){
             title_strip(v,strip++);
         }
         swiWaitForVBlank();
@@ -407,7 +489,7 @@ int game_menu(int playing,unsigned *target_map){
             VRAM_C_CR=bank;
             strip=0;
         }
-        if(dirty)upload(v->tiles,BG_GFX_SUB,sizeof(v->tiles));
+        if(dirty || wet)upload(v->tiles,BG_GFX_SUB,sizeof(v->tiles));
         unsigned now=menu_clock();
         if(fly && now-last>=render_interval()){
             unsigned begin=TIMER_DATA(0);
@@ -454,6 +536,7 @@ int game_menu(int playing,unsigned *target_map){
             if(toggle){
                 stats=!stats;
                 if(stats){
+                    upload(v->saved_pal,BG_PALETTE_SUB,sizeof(v->saved_pal));
                     upload(v->saved_sub,BG_GFX_SUB,sizeof(v->saved_sub));
                     REG_BG0CNT_SUB=console;
                     consoleClear();
@@ -497,17 +580,17 @@ int game_menu(int playing,unsigned *target_map){
             state.notice=ok?(storage_available()?"Game saved.":"Saved in RAM until power off."):"Save failed. Check space or player health.";
             result=0;
         }
-        if((result || (before.page!=ROOT && state.page==ROOT)) &&
-           memcmp(&saved,&menu_settings,sizeof(saved)) && storage_available()){
-            if(settings_write(&menu_settings))saved=menu_settings;
-            else state.notice="Write failed";
-        }
+        // Commit genuine changes immediately, including while a page
+        // stays open. Selecting a new music level also clears shortcut mute.
+        if(old.music!=menu_settings.music)menu_settings.muted=0;
+        if(memcmp(&old,&menu_settings,sizeof(old)) && storage_available() &&
+           !settings_write(&menu_settings))state.notice="Write failed";
         dirty=result || memcmp(&before,&state,sizeof(state)) ||
             memcmp(&old,&menu_settings,sizeof(menu_settings));
 #ifdef HAVE_AUDIO
         if(dirty){
             mmSetEffectsVolume(menu_settings.sound*128);
-            if(!playing)mmSetModuleVolume(MUSIC_FULL*menu_settings.music/8);
+            if(!playing)mmSetModuleVolume(menu_settings.muted?0:MUSIC_FULL*menu_settings.music/8);
             int move=down&(KEY_UP|KEY_DOWN);
             if(menu_settings.sound && (move?loaded_move:loaded_enter)){
                 mm_sound_effect fx={.id=move?SFX_MENU_MOVE:SFX_MENU_ENTER,.rate=1024,
@@ -548,6 +631,7 @@ int game_menu(int playing,unsigned *target_map){
     REG_BG0CNT_SUB=console;
     REG_DISPCNT_SUB=sub_mode;
     REG_DISPCNT=main_mode;
+    free(water);
     free(fly);
     free(v);
     if(result>=MENU_LOAD)*target_map=state.slots[result-MENU_LOAD].map;

@@ -51,7 +51,7 @@ static FILE *record_open(unsigned slot,int side,const char *mode){
 static int header(FILE *f,unsigned slot,Record *r){
     return f && fread(r,sizeof(*r),1,f)==1 && r->magic==0x55445300u+slot &&
         r->version==FORMAT && r->generation && r->info.map<=1 && r->info.skill<4 &&
-        (slot==SETTINGS?r->bytes==sizeof(MenuSettings):r->bytes>=sizeof(Snapshot) && r->bytes<=MAX_BODY);
+        (slot==SETTINGS?(r->bytes==sizeof(MenuSettings) || r->bytes==offsetof(MenuSettings,flyby_stats)):r->bytes>=sizeof(Snapshot) && r->bytes<=MAX_BODY);
 }
 /* The title flyby has less RAM free than one save. Check the slot
  * metadata against the actual data without allocating a snapshot. */
@@ -115,10 +115,14 @@ int storage_init(MenuSettings *v){
     Record r;
     void *data;
     if(latest(SETTINGS,&r,&data)>=0){
-        MenuSettings *x=data;
+        // R77 records end at crosshair. Keep the original file and save
+        // the extended layout in the alternate generation on first change.
+        MenuSettings decoded=MENU_DEFAULTS;
+        memcpy(&decoded,data,r.bytes);
+        MenuSettings *x=&decoded;
         if((unsigned)x->sensitivity<=8 && (unsigned)x->music<=8 && (unsigned)x->sound<=8 &&
            (unsigned)x->brightness<=8 && (unsigned)x->distance<3 && (unsigned)x->skill<4 &&
-           (unsigned)x->crosshair<5 && (unsigned)(x->inverted|x->bob|x->stats|x->fps_cap|x->reverb)<=1)
+           (unsigned)x->crosshair<5 && (unsigned)(x->inverted|x->bob|x->stats|x->fps_cap|x->reverb|x->flyby_stats|x->muted)<=1)
             *v=*x;
         free(data);
     }

@@ -6,7 +6,7 @@ static inline unsigned unreal_ammo_height(unsigned amount,unsigned capacity) {
     if(!capacity)return 0;
     return amount>=capacity?16:16*amount/capacity;
 }
-int unreal_hud_init(void);
+int unreal_hud_init(unsigned short *staged,const unsigned short *palette);
 unsigned unreal_status_vram(void);
 unsigned unreal_touch_vram(void);
 int unreal_mag_hud(int enabled);

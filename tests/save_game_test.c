@@ -19,7 +19,7 @@ int main(int argc,char **argv){
     assert(movers_init(&c.movers,&map));
     Combat b={0}; SceneCamera cam={0}; Player p={0};
     if(write){
-        v=(MenuSettings){3,1,0,1,5,7,3,0,1,0,3,4};
+        v=(MenuSettings){3,1,0,1,5,7,3,0,1,0,3,4,0,1};
         assert(settings_write(&v)==!ram);
         v.crosshair=2;
         assert(settings_write(&v)==!ram);
@@ -34,8 +34,13 @@ int main(int argc,char **argv){
         c.dead=1;assert(!save_game(0,0,&c,&p,&b,&cam));
         if(!ram){movers_release(&c.movers);puts("Saved both generations");return 0;}
     }
-    MenuSettings expected={3,1,0,1,5,7,3,0,1,0,3,damaged?4:2};
-    assert(!memcmp(&expected,&v,sizeof(v)));
+    MenuSettings expected={3,1,0,1,5,7,3,0,1,0,3,damaged?4:2,0,1};
+    if(!strcmp(argv[1],"legacy")){
+        expected.flyby_stats=0;expected.muted=0;
+        assert(!memcmp(&expected,&v,sizeof(v)));
+        v.flyby_stats=0;v.muted=1;
+        assert(settings_write(&v));
+    }else assert(!memcmp(&expected,&v,sizeof(v)));
     for(unsigned slot=0;slot<3;slot++){
         SlotInfo info;assert(save_info(slot,&info));
         assert(info.skill==3 && info.ticks==241 && info.map==slot%2);
