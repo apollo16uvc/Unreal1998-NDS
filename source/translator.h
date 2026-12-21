@@ -6,13 +6,6 @@ enum { TR_START=384, TR_SPARE=148*16, TR_LEFT=18, TR_RIGHT=240 };
 static inline int tr_close_hit(int x,int y){
     return (unsigned)(x-168)<72 && (unsigned)(y-152)<24;
 }
-static void pc_console_font(PrintConsole *panel){
-    for(int c=0;c<96;c++)for(int y=0;y<8;y++)for(int x=0;x<8;x+=4){
-        unsigned word=0;
-        for(int j=0;j<4;j++)if(pc_small[c][y]&(1u<<(x+j)))word|=15u<<(4*j);
-        panel->fontBgGfx[c*16+2*y+x/4]=word;
-    }
-}
 /* Temporarily borrow the hidden inventory tiles in bank H. Save the two
  * affected sub palettes as well, including when opening from diagnostics. */
 enum { TR_BORROW=sizeof(tr_pixels)-TR_SPARE*sizeof(u16) };

@@ -102,7 +102,7 @@ static unsigned actor_role(const char *name) {
     return ROLE_NONE;
 }
 int campaign_init(Campaign *c,const MapFile *map,int translator_owned) {
-    *c=(Campaign){.map=map,.has_translator=translator_owned,.random=1};
+    *c=(Campaign){.map=map,.has_translator=translator_owned,.random=1,.skill=1};
     if (!movers_init(&c->movers,map)) return 0;
     if (!map->actor_count) return 1;
     unsigned blockers=0,ticking=0,touching=0;
@@ -660,7 +660,7 @@ static void damage_actor(Campaign *c,unsigned actor,unsigned damage,const int32_
             for(int j=0;j<3;j++) blood->position[j]=at[j]*65536;
         }
         if (a->type==ACTOR_SKAARJ && s->health>0) {
-            s->health-=(int)damage;
+            s->health-=(int)(damage*(11-c->skill)/10);
             position_cue(c,s->health>0?CUE_PAIN:CUE_DEATH,0,at);
             if (s->health<=0) {s->phase=2;s->timer=c->ticks;s->health=0;campaign_event(c,a->event,0);}
         } else if ((s->health-=(int)damage)<=-40) {
@@ -706,7 +706,7 @@ static void projectile_tick(Campaign *c,Player *p) {
                 int radius=(int)((int64_t)p->scale*150/65536);int64_t d=0;
                 for(int j=0;j<3;j++){int64_t delta=p->position[j]/65536-hit.position[j];d+=delta*delta;}
                 int32_t target[3];for(int j=0;j<3;j++)target[j]=p->position[j]/65536;SceneHit cover;
-                if(d<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,target,&cover))campaign_damage(c,p,(int)(bolt->damage*(1-sqrt((double)d)/radius)));
+                if(d<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,target,&cover))campaign_damage(c,p,(int)(bolt->damage*(1-sqrt((double)d)/radius))/(c->skill==0?4:c->skill==1?2:1));
                 for(unsigned a=0;a<c->map->actor_count;a++)if(c->map->actors[a].type==ACTOR_SKAARJ && !c->states[a].used) {
                     int64_t distance=0;for(int j=0;j<3;j++){int64_t delta=c->states[a].position[j]-hit.position[j];distance+=delta*delta;}
                     if(distance<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,c->states[a].position,&cover))damage_actor(c,a,(unsigned)(bolt->damage*(1-sqrt((double)distance)/radius)),c->states[a].position);

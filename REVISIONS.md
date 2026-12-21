@@ -1,4 +1,116 @@
-# Unreal DS revision 53
+# Unreal DS revision 77
+
+Build with `python3 rebuild.py 77 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R77 controls and verification](verification/menu77/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 76
+
+Build with `python3 rebuild.py 76 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R76 controls and verification](verification/menu76/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 75
+
+Build with `python3 rebuild.py 75 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R75 tower and lighting verification](verification/menu75/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 74
+
+Run `python3 rebuild.py 74 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R69 and R70 flyby work](verification/menu74/RESULTS.md).
+The release archive includes this revision. Earlier instructions refer to separate historical snapshots.
+
+## Revision 73
+
+Run `python3 rebuild.py 73 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R73 validation](verification/menu73/RESULTS.md).
+The source archive contains the current revision. Earlier build instructions below refer to separate historical snapshots.
+
+## Revision 71
+
+Run `python3 rebuild.py 71 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Castle actors and decorations](verification/menu71/RESULTS.md).
+
+## Revision 67
+
+Run `python3 rebuild.py 67 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Animated translucent water](verification/menu67/RESULTS.md).
+
+## Revision 66
+
+Run `python3 rebuild.py 66 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Animated castle fires](verification/menu66/RESULTS.md).
+
+## Revision 65
+
+Run `python3 rebuild.py 65 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Baked castle lighting](verification/menu65/RESULTS.md).
+
+## Revision 64
+
+Run `python3 rebuild.py 64 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Castle storm and thunder](verification/menu64/RESULTS.md).
+
+## Revision 63
+
+Run `python3 rebuild.py 63 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Original castle sky and moons](verification/menu63/RESULTS.md).
+
+## Revision 62
+
+Run `python3 rebuild.py 62 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Fixed-point castle camera and extended visibility](verification/menu62/RESULTS.md).
+
+## Revision 61
+
+Run `python3 rebuild.py 61 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Adaptive flyby geometry](verification/menu61/RESULTS.md).
+
+## Revision 60
+
+Run `python3 rebuild.py 60 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Indexed flyby and strips](verification/menu60/RESULTS.md).
+
+## Revision 59
+
+Run `python3 rebuild.py 59 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Optimized flyby](verification/menu59/RESULTS.md).
+
+## Revision 58
+
+Run `python3 rebuild.py 58 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Floor textures and flyby diagnostics](verification/menu58/RESULTS.md).
+
+## Revision 57
+
+Run `python3 rebuild.py 57 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Original castle flyby](verification/menu57/RESULTS.md).
+
+## Revision 56
+
+Run `python3 rebuild.py 56 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [PC-style touch menu](verification/menu56/RESULTS.md).
+
+## Revision 55
+
+Run `python3 rebuild.py 55 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [Game menu](verification/menu55/RESULTS.md).
+
+## Revision 54
+
+Run `python3 rebuild.py 54 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [ARM9 submission and geometry processing](verification/vortex54/RESULTS.md).
+
+## Revision 52
+
+This milestone was implemented after R53 and includes its extended world strips.
+
+Run `python3 rebuild.py 52 --inputs inputs.zip` from the merged project directory.
+Add `--native` for the pinned local SDK. See [selective character backface rejection](verification/vortex52/RESULTS.md).
+
+## Revision 53
 
 Run `python3 rebuild.py 53 --inputs inputs.zip` from the merged project directory.
 Add `--native` for the pinned local SDK. See [extended world strips](verification/vortex53/RESULTS.md).

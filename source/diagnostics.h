@@ -16,6 +16,7 @@ typedef struct {
     unsigned sfx_bytes,load_errors,dropped;
     unsigned fps10;
     int nyleve,hud;
+    unsigned flight_frame,flight_total;
 } DiagnosticSample;
 void diagnostics_reset(void);
 void diagnostics_sample(DiagnosticSample *s);

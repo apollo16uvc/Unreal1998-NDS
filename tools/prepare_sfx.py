@@ -92,6 +92,10 @@ def prepare(build):
     if not alert.exists() or alert.read_bytes() != source.read_bytes():
         alert.write_bytes(source.read_bytes())
     inputs = sorted((build / 'audio').glob('*.wav'))
+    # All maps use FemaleOne. Replace the legacy voice inputs by name
+    # before decimation, retaining the shared effects and sample IDs.
+    voice = source.parent / 'female'
+    inputs = [voice / f.name if (voice / f.name).is_file() else f for f in inputs]
     mapping = build / 'actor_sound_ids.h'
     # Make's grouped targets must all be newer than their prerequisites.
     dependencies = [Path(__file__), *inputs]

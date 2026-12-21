@@ -1,5 +1,7 @@
 #include <nds.h>
+#include "../prebuilt/intro75_sizes.h"
 #include "diagnostics.h"
+#include "sky_memory.h"
 #include "vram_pool.h"
 #ifdef HAVE_UNREAL_HUD
 #include "unreal_hud.h"
@@ -167,19 +169,7 @@ static void inventory_tab(void) {
         for(unsigned y=0;y<HUD_SLOT_HEIGHT;y++)for(unsigned x=0;x<HUD_SLOT_WIDTH;x+=4){
             unsigned tile=start+y/8*TAB_COLS+x/8;
             unsigned word=0;
-            for(unsigned k=0;k<4;k++){
-                unsigned pixel=art[y][x+k]-'0';
-                if(y>=13 && y<21){
-                    int u=(int)(x+k)-7;
-                    if(pixel==4)pixel=1;
-                    if(u>=0 && u<18){
-                        unsigned glyph=panel->fontCharOffset+"INV"[u/6]-panel->font.asciiOffset;
-                        unsigned bits=panel->fontBgGfx[glyph*16+(y-13)*2+(u%6)/4];
-                        if((bits>>(4*(u%6%4)))&15)pixel=4;
-                    }
-                }
-                word|=pixel<<(4*k);
-            }
+            for(unsigned k=0;k<4;k++)word|=(art[y][x+k]-'0')<<(4*k);
             panel->fontBgGfx[tile*16+y%8*2+x%8/4]=(uint16_t)word;
         }
         loaded=1;
@@ -199,13 +189,23 @@ void diagnostics_draw(const PrintConsole *console,const DiagnosticSample *s) {
                              RGB15(31,19,6),RGB15(16,19,22)};
     for(unsigned i=0;i<sizeof(colors)/sizeof(colors[0]);i++)
         for(unsigned j=1;j<16;j++)BG_PALETTE_SUB[16*(LABEL+i)+j]=colors[i];
-    text(0,1,SECTION,s->nyleve?"NYLEVE":"VORTEX");
+    int fly=s->flight_total!=0;
+    if(fly){
+        text(1,1,LABEL,"Path frame");number(1,16,4,s->flight_frame);
+        glyph(1,16,DIM,'/');number(1,21,4,s->flight_total);
+    }
+    text(0,1,SECTION,fly?"FLYBY":s->nyleve?"NYLEVE":"VORTEX");
     rate(14,s->fps10);text(0,15,LABEL,"FPS");text(0,22,LABEL,"Low");rate(30,low_fps);
 
     text(3,1,SECTION,"ARM9");text(3,22,DIM,"ms/frame");
-    text(4,1,LABEL,"Sim");field(4,9,4,sim10,1,VALUE);
-    text(4,11,LABEL,"Vis");field(4,19,4,vis10,1,VALUE);
-    text(4,21,LABEL,"Draw");field(4,30,4,draw10,1,VALUE);
+    if(fly){
+        text(4,1,LABEL,"Camera + geometry");
+    }else{
+        text(4,1,LABEL,"Sim");field(4,9,4,sim10,1,VALUE);
+        text(4,11,LABEL,"Vis");field(4,19,4,vis10,1,VALUE);
+    }
+    if(!fly)text(4,21,LABEL,"Draw");
+    field(4,30,4,draw10,1,VALUE);
     text(5,1,LABEL,"RAM KiB");text(5,10,DIM,"Used   Free    Low");
     number(6,14,4,4096-s->free_ram/1024);number(6,21,4,s->free_ram/1024);
     number(6,28,4,min_free/1024);text(6,1,LABEL,"Main");
@@ -218,37 +218,52 @@ void diagnostics_draw(const PrintConsole *console,const DiagnosticSample *s) {
     text(8,1,SECTION,"3D GPU");text(8,13,DIM,"Now   Peak    Max");
     geometry(9,"Polygons",diagnostic_hw_polygons,peak_polygons,2048);
     geometry(10,"Vertices",diagnostic_hw_vertices,peak_vertices,6144);
-    text(11,1,LABEL,"Skip map");number(11,14,5,s->world_skips);
-    text(11,16,LABEL,"Skip prop");number(11,30,5,s->prop_skips);
+    if(fly){
+        text(11,1,DIM,"Sampled before buffer swap");
+    }else{
+        text(11,1,LABEL,"Skip map");number(11,14,5,s->world_skips);
+        text(11,16,LABEL,"Skip prop");number(11,30,5,s->prop_skips);
+    }
     text(12,1,LABEL,"Overflow");faults(12,14,diagnostic_overflows);
     text(12,16,LABEL,"Underflow");faults(12,30,diagnostic_underflows);
 
     text(14,1,SECTION,"VRAM  656 KiB");text(14,22,DIM,"Used/Cap");
-    text(15,1,LABEL,"Tex");number(15,10,3,kib(texture_vram_bytes));text(15,10,DIM,"/512");
-    text(15,16,LABEL,"Pal");number(15,27,2,kib(palette_vram_bytes));
-    text(15,27,DIM,(VRAM_G_CR&7)==3?"/96":"/80");
-    for(unsigned i=0;i<4;i++){
-        glyph(16,1+8*i,LABEL,'A'+i);number(16,6+8*i,3,kib(vram_texture_live[i]));
+    if(fly){
+        text(15,1,LABEL,"D 128/128 KiB   C");number(15,24,3,(STORM_TEXTURE_BYTES+SKY_TEXTURE_BYTES+CORONA_TEXTURE_BYTES+ACTOR_TEXTURE_BYTES)/1024+16);text(15,24,DIM,"/128 KiB");
+        text(16,1,LABEL,"H  Stats tiles + map");number(16,25,2,kib(2048+console->font.numChars*32));
+        text(16,25,DIM,"/32 KiB");
+        text(17,1,LABEL,"E  Shared palettes");number(17,26,5,INTRO_PALETTE_BYTES+SKY_PALETTE_BYTES+WATER_PALETTE_BYTES+ACTOR_PALETTE_BYTES+FIRE_PALETTE_BYTES+FLARE_PALETTE_BYTES);text(17,27,DIM,"B");
+    }else{
+        text(15,1,LABEL,"Tex");number(15,10,3,kib(texture_vram_bytes));text(15,10,DIM,"/512");
+        text(15,16,LABEL,"Pal");number(15,27,2,kib(palette_vram_bytes));
+        text(15,27,DIM,(VRAM_G_CR&7)==3?"/96":"/80");
+        for(unsigned i=0;i<4;i++){
+            glyph(16,1+8*i,LABEL,'A'+i);number(16,6+8*i,3,kib(vram_texture_live[i]));
+        }
+        text(17,1,LABEL,"E");number(17,5,2,kib(vram_palette_live[0]));text(17,5,DIM,"/64");
+        text(17,10,LABEL,"F");number(17,14,2,kib(vram_palette_live[1]));text(17,14,DIM,"/16");
+        text(17,20,LABEL,"I");text(17,22,DIM,(VRAM_I_CR&128)?"16 on ":"16 off");
+        unsigned g=kib(vram_palette_live[2]),h=2048+console->font.numChars*32;
+    #ifdef HAVE_UNREAL_HUD
+        if(s->hud){g=kib(unreal_status_vram());h+=unreal_touch_vram()+TAB_COLS*TAB_ROWS*32;}
+    #endif
+        text(18,1,LABEL,s->hud?"G HUD":"G Pal");number(18,11,2,g);text(18,11,DIM,"/16");
+        text(18,16,LABEL,"H Sub");number(18,27,2,kib(h));text(18,27,DIM,"/32");
+    
     }
-    text(17,1,LABEL,"E");number(17,5,2,kib(vram_palette_live[0]));text(17,5,DIM,"/64");
-    text(17,10,LABEL,"F");number(17,14,2,kib(vram_palette_live[1]));text(17,14,DIM,"/16");
-    text(17,20,LABEL,"I");text(17,22,DIM,(VRAM_I_CR&128)?"16 on ":"16 off");
-    unsigned g=kib(vram_palette_live[2]),h=2048+console->font.numChars*32;
-#ifdef HAVE_UNREAL_HUD
-    if(s->hud){g=kib(unreal_status_vram());h+=unreal_touch_vram()+TAB_COLS*TAB_ROWS*32;}
-#endif
-    text(18,1,LABEL,s->hud?"G HUD":"G Pal");number(18,11,2,g);text(18,11,DIM,"/16");
-    text(18,16,LABEL,"H Sub");number(18,27,2,kib(h));text(18,27,DIM,"/32");
-
     text(20,1,SECTION,"ARM7");text(20,7,LABEL,"WRAM");text(20,19,DIM,"KiB free");
     const Arm7Diagnostics *a=&arm7_diagnostics;
     if(a->magic==DIAG_MAGIC){
         number(20,15,2,a->wram_free/1024);glyph(20,15,DIM,'/');
         field(20,18,2,a->wram_total/1024,0,DIM);
-        text(21,1,LABEL,"HW       ");number(21,6,2,a->audio_channels);text(21,6,DIM,"/16");
+        text(21,1,LABEL,"HW           ");number(21,6,2,a->audio_channels);text(21,6,DIM,"/16");
         text(21,14,LABEL,"Direct ");number(21,26,2,a->direct_voices);
         text(22,1,LABEL,"Mix");number(22,6,2,a->software_voices);text(22,6,DIM,"/16");
     }else text(21,1,WARN,"Waiting for ARM7          ");
+    if(fly){
+        text(23,1,DIM,"SELECT or tap");text(23,23,SECTION,"[MENU]");
+        return;
+    }
     text(22,14,LABEL,"SFX");number(22,25,4,kib(s->sfx_bytes));text(22,25,DIM,"K");
     text(23,1,LABEL,"Drop");faults(23,9,s->dropped);
     text(23,14,LABEL,"Fail");faults(23,26,s->load_errors);

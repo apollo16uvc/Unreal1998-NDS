@@ -150,7 +150,7 @@ def load_package(path):
     return version, names, imports, exports
 
 
-def export(path, asset_folder=None, output_dir='build'):
+def export(path, asset_folder=None, output_dir='build', *, raw_world=False):
     output=pathlib.Path(output_dir)
     output.mkdir(parents=True,exist_ok=True)
     version, names, imports, exports = load_package(path)
@@ -278,6 +278,10 @@ def export(path, asset_folder=None, output_dir='build'):
         pan_u, pan_v = surface_reader.unpack('hh')
         actor = surface_reader.index()
         surfaces.append((texture_ref,poly_flags,base,tex_u,tex_v,pan_u,pan_v,normal))
+    if raw_world=='intro':
+        return triangles, triangle_surfaces, surfaces, points, vectors, triangle_zones, zone_count, planes, plane_zones
+    if raw_world:
+        return triangles, triangle_surfaces, surfaces, points, vectors
     from game_assets import AssetLibrary, Package, write_textures
     source_package = Package(path)
     library = AssetLibrary(asset_folder) if asset_folder else None

@@ -1,24 +1,30 @@
 # Unreal 1998 for Nintendo DS
 
-[Download R53](https://github.com/apollo16uvc/Unreal1998-NDS/releases/tag/R53) · [Test results](verification/vortex53/RESULTS.md) · [Revision notes](REVISIONS.md)
+[Download R77](https://github.com/apollo16uvc/Unreal1998-NDS/releases/tag/R77) · [Controls and verification](verification/menu77/RESULTS.md) · [Revision notes](REVISIONS.md)
 
-This work-in-progress port focuses on Vortex Rikers. R53 extends triangle and quad strips across compatible world surfaces. In 84 DeSmuME views it submitted 1,808 fewer vertices than R51. The tests showed no measurable FPS improvement. The full campaign and physical DS operation remain unverified.
+This work-in-progress port includes the castle flyby, Vortex Rikers and NyLeve Falls. R77 adds three save slots, persistent settings, loading screens, four difficulty levels, adjustable draw distance, five crosshair choices and a room reverb switch.
 
-![R51 and R53 compared at three Vortex viewpoints](verification/vortex53/comparison.png)
+Tap **Menu** during the flyby or press **Start** during play. Use **New Game** to select difficulty. **Save Game** is available while paused. **Load Game** is available from the title and pause menus.
 
-## Build R53
+For persistent saves, enable a writable homebrew SD image in your emulator or use a DLDI-enabled flashcart or DSi SD card. Keep the same card between sessions. If the menu shows **Session only**, saves last until shutdown.
 
-Use Python 3 and Docker from the repository root. The build script checks the generated inputs, uses the pinned BlocksDS image and compares the resulting ROM with the expected SHA-256.
+![R77 difficulty, video, audio, save, load and restoration screens](Menu-77.png)
+
+DeSmuME tests covered both maps and a restart with a virtual FAT16 card. Physical DS operation remains unverified. Difficulty affects combat damage. The maps currently share their actor placements across difficulty levels.
+
+## Build R77
+
+Use Python 3 and Docker from the project root. The build script checks generated inputs, uses the pinned BlocksDS image and compares the resulting ROM with the expected SHA-256.
 
 ```sh
-python3 rebuild.py 53 --inputs inputs.zip
+python3 rebuild.py 77 --inputs inputs.zip
 ```
 
-With a matching local BlocksDS toolchain, add `--native`. To verify an existing ROM named `unreal-ds.nds`, run `python3 rebuild.py 53 --verify-only`.
+With a matching local BlocksDS toolchain, add `--native`. To verify an existing ROM named `unreal-ds.nds`, run `python3 rebuild.py 77 --verify-only`. The [R77 checksums](R77-SHA256SUMS.txt) cover the release downloads.
 
-## Recover the revision history
+## Earlier releases
 
-Extract `Unreal-DS-11-Build-Kit.tar.xz` into a clean directory, then extract `Unreal-DS-53-Source-Update.tar.xz` from the R53 release into the same directory. Merge the two `unreal-ds` folders and replace matching files. Run the build command there. The cumulative kit contains historical revisions that are not in the current source tree. R51 was the last available build before R53.
+[R53 and its historical archives](https://github.com/apollo16uvc/Unreal1998-NDS/releases/tag/R53) remain available. The [R53 build instructions](https://github.com/apollo16uvc/Unreal1998-NDS/blob/R53/README.md) explain how to restore the earlier source tree.
 
 ## Earlier project notes
 

@@ -10,7 +10,7 @@ import struct
 from game_assets import Package
 from export_bsp import Reader, properties
 
-def unpack_model(path):
+def unpack_model(path, model='Model0'):
     package = Package(str(path))
     def kind(i):
         o = package.exports[i-1]
@@ -20,7 +20,7 @@ def unpack_model(path):
         if package.names[r.index()] != 'None':
             raise ValueError('Unexpected database properties')
         return r
-    obj = next(i for i,o in enumerate(package.exports,1) if o['name']=='Model0' and kind(i)=='Model')
+    obj = next(i for i,o in enumerate(package.exports,1) if o['name']==model and kind(i)=='Model')
     r = reader(obj)
     r.read(37)  # v61 model bounds
     refs = [r.index() for _ in range(6)]

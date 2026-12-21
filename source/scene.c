@@ -19,10 +19,19 @@ void scene_reset(const Scene *s, SceneCamera *c) {
  * Keep this basis shared by projection, visibility, motion and sound. */
 void scene_axes(const SceneCamera *c, int32_t f[3], int32_t r[3], int32_t u[3]) {
 #ifdef __NDS__
+    /* Several passes and spatial audio request the same orientation.
+     * A projectile or another camera simply replaces the last entry. */
+    static struct { int valid,yaw,pitch; int32_t f[3],r[3],u[3]; } last;
+    if(last.valid && last.yaw==c->yaw && last.pitch==c->pitch){
+        memcpy(f,last.f,sizeof(last.f));memcpy(r,last.r,sizeof(last.r));memcpy(u,last.u,sizeof(last.u));
+        return;
+    }
     int32_t sy=sinLerp(c->yaw),cy=cosLerp(c->yaw),sp=sinLerp(c->pitch),cp=cosLerp(c->pitch);
     f[0]=sy*cp/4096; f[1]=sp; f[2]=-cy*cp/4096;
     r[0]=-cy; r[1]=0; r[2]=-sy;
     u[0]=-sy*sp/4096; u[1]=cp; u[2]=cy*sp/4096;
+    last.valid=1;last.yaw=c->yaw;last.pitch=c->pitch;
+    memcpy(last.f,f,sizeof(last.f));memcpy(last.r,r,sizeof(last.r));memcpy(last.u,u,sizeof(last.u));
 #else
     float yaw=c->yaw*(6.283185307f/32768),pitch=c->pitch*(6.283185307f/32768);
     float sy=sinf(yaw),cy=cosf(yaw),sp=sinf(pitch),cp=cosf(pitch);
@@ -413,9 +422,45 @@ int scene_model_visible(const Scene *s,const SceneCamera *c,const int32_t center
 SceneStats scene_visible(const Scene *s,const SceneCamera *c,uint16_t out[SCENE_DRAW_LIMIT]){
     return scene_occluded(s,c,out,NULL,NULL);
 }
+/* Legacy scenes without exported bounds take this cold path. */
+static __attribute__((noinline)) void compute_face_bounds(const Scene *s,unsigned i,
+                                                          unsigned flags,SceneBounds *b){
+    const int16_t *p=s->triangles[i];
+    int16_t q[5];
+    if(flags&16)scene_fourth(s,i,q);
+    for(int j=0;j<3;j++){
+        int lo=p[j],hi=p[j];
+        for(int k=1;k<3+!!(flags&16);k++){
+            int v=k==3?q[j]:p[k*3+j];
+            if(v<lo)lo=v;
+            if(v>hi)hi=v;
+        }
+        b->low[j]=lo;b->high[j]=hi;
+    }
+}
+/* A map plane may be shared by dozens of BSP fragments. One entry
+ * contains the full plane index plus one, and its facing result.
+ * Collisions require another dot product, never an approximate test. */
+#ifdef __NDS__
+static DTCM_DATA uint32_t plane_facing[256];
+#else
+static uint32_t plane_facing[256];
+#endif
+static inline int facing_eye(const Scene *s,unsigned i,const int32_t eye[3]){
+    unsigned key=s->face_indices?s->face_indices[i]:i;
+    unsigned slot=key&255;
+    uint32_t entry=plane_facing[slot];
+    if((entry>>1)==key+1)return entry&1;
+    const SceneFace *face=s->faces+key;
+    int32_t d=face->normal[0]*eye[0]+face->normal[1]*eye[1]+face->normal[2]*eye[2]-face->distance*16384;
+    unsigned visible=d>=-16384;
+    plane_facing[slot]=((key+1)<<1)|visible;
+    return visible;
+}
 SCENE_HOT SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t out[SCENE_DRAW_LIMIT],
                                     const uint8_t *protected_bits,const uint8_t *alpha){
     WorldOcclusion oc={0};
+    memset(plane_facing,0,sizeof(plane_facing));
     int enabled=RENDER_CPU_CULL && alpha && s->bounds && s->flags && s->materials;
     model_scene=NULL;
     SceneStats stats={0};
@@ -489,32 +534,15 @@ SCENE_HOT SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t
                 }
                 unsigned flags=s->flags ? s->flags[i] : 0;
                 if (flags&2) continue;
-                if (RENDER_CPU_CULL && s->faces && !(flags&1)) {
-                    const SceneFace *face=scene_face(s,i);
-                    int32_t distance=face->normal[0]*c->position[0]+face->normal[1]*c->position[1]
-                                    +face->normal[2]*c->position[2]-face->distance*16384;
-                    if (distance< -16384) continue;
-                }
+                if(RENDER_CPU_CULL && s->faces && !(flags&1) && !facing_eye(s,i,c->position))continue;
                 if (mask) {
-                    int16_t low[3],high[3];
                     const SceneBounds *bounds=s->bounds ? &s->bounds[i] : NULL;
-                    if (!bounds) {
-                        for (int j=0;j<3;j++) {
-                            low[j]=high[j]=s->triangles[i][j];
-                            for (int k=3;k<9;k+=3) {
-                                int16_t value=s->triangles[i][j+k];
-                                if (value<low[j]) low[j]=value;
-                                if (value>high[j]) high[j]=value;
-                            }
-                        }
+                    SceneBounds fallback;
+                    if(!bounds){
+                        compute_face_bounds(s,i,flags,&fallback);
+                        bounds=&fallback;
                     }
-                    int16_t fourth_point[5];if(!bounds && (flags&16))scene_fourth(s,i,fourth_point);
-                    if(!bounds && (flags&16))for(int j=0;j<3;j++) {
-                        int fourth=fourth_point[j];
-                        if(fourth<low[j])low[j]=(int16_t)fourth;
-                        if(fourth>high[j])high[j]=(int16_t)fourth;
-                    }
-                    if (!in_frustum(bounds ? bounds->low : low,bounds ? bounds->high : high,clip,(unsigned)mask)) continue;
+                    if(!in_frustum(bounds->low,bounds->high,clip,(unsigned)mask))continue;
                 }
                 if(clipped && s->bounds && !portal_box(&s->bounds[i],c,portal_clips,s->triangle_zones[i],zones))continue;
                 pending=walls&active;

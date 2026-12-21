@@ -3,8 +3,29 @@ from pathlib import Path
 import argparse, hashlib, json, os, shutil, struct, subprocess, sys, zipfile
 
 ROOT = Path(__file__).resolve().parent
-PROJECTS = {'1':ROOT/'history/1','2':ROOT/'history/2','3':ROOT/'history/3','4':ROOT/'history/4','5':ROOT/'history/5','6':ROOT/'history/6','7':ROOT/'history/7','8':ROOT/'history/8','9':ROOT/'history/9','10':ROOT/'history/10','11':ROOT/'history/11','12':ROOT/'history/12','13':ROOT/'history/13','14':ROOT/'history/14','15':ROOT/'history/15','16':ROOT/'history/16','17':ROOT/'history/17','18':ROOT/'history/18','19':ROOT/'history/19','20':ROOT/'history/20','21':ROOT/'history/21','22':ROOT/'history/22','23':ROOT/'history/23','24':ROOT/'history/24','25':ROOT/'history/25','26':ROOT/'history/26','27':ROOT/'history/27','28':ROOT/'history/28','29':ROOT/'history/29','30':ROOT/'history/30','31':ROOT/'history/31','32':ROOT/'history/32','33':ROOT/'history/33','34':ROOT/'history/34','35':ROOT/'history/35','36':ROOT/'history/36','37':ROOT/'history/37','38':ROOT/'history/38','39':ROOT/'history/39','40':ROOT/'history/40','41':ROOT/'history/41','42':ROOT/'history/42','43':ROOT/'history/43','44':ROOT/'history/44','45':ROOT/'history/45','45a':ROOT/'history/45a','46':ROOT/'history/46','47':ROOT/'history/47','48':ROOT/'history/48','49':ROOT/'history/49','50':ROOT/'history/50','51':ROOT/'history/51','53':ROOT}
+PROJECTS = {'1':ROOT/'history/1','2':ROOT/'history/2','3':ROOT/'history/3','4':ROOT/'history/4','5':ROOT/'history/5','6':ROOT/'history/6','7':ROOT/'history/7','8':ROOT/'history/8','9':ROOT/'history/9','10':ROOT/'history/10','11':ROOT/'history/11','12':ROOT/'history/12','13':ROOT/'history/13','14':ROOT/'history/14','15':ROOT/'history/15','16':ROOT/'history/16','17':ROOT/'history/17','18':ROOT/'history/18','19':ROOT/'history/19','20':ROOT/'history/20','21':ROOT/'history/21','22':ROOT/'history/22','23':ROOT/'history/23','24':ROOT/'history/24','25':ROOT/'history/25','26':ROOT/'history/26','27':ROOT/'history/27','28':ROOT/'history/28','29':ROOT/'history/29','30':ROOT/'history/30','31':ROOT/'history/31','32':ROOT/'history/32','33':ROOT/'history/33','34':ROOT/'history/34','35':ROOT/'history/35','36':ROOT/'history/36','37':ROOT/'history/37','38':ROOT/'history/38','39':ROOT/'history/39','40':ROOT/'history/40','41':ROOT/'history/41','42':ROOT/'history/42','43':ROOT/'history/43','44':ROOT/'history/44','45':ROOT/'history/45','45a':ROOT/'history/45a','46':ROOT/'history/46','47':ROOT/'history/47','48':ROOT/'history/48','49':ROOT/'history/49','50':ROOT/'history/50','51':ROOT/'history/51','53':ROOT/'history/53','52':ROOT/'history/52','54':ROOT/'history/54','55':ROOT/'history/55','56':ROOT/'history/56','57':ROOT/'history/57','58':ROOT/'history/58','59':ROOT/'history/59','60':ROOT/'history/60','61':ROOT/'history/61','62':ROOT/'history/62','63':ROOT/'history/63','64':ROOT/'history/64','65':ROOT/'history/65','66':ROOT/'history/66','67':ROOT/'history/67','71':ROOT/'history/71','73':ROOT/'history/73','74':ROOT/'history/74','75':ROOT/'history/75','76':ROOT/'history/76','77':ROOT}
 EXPECTED = {
+ '77':'cb34e0a11c515cd6f00341a6cf4bc9ec6e9be846c541c1cd0481d8c3704d6886',
+ '76':'f288a84b091e0aed2c28c971d82172399a161f7c003c40fa0b3285b080de5349',
+ '75':'ed6f91c92bbee9bc832960614c8744b363cdd85c23cbc8f960073c3a82e3987c',
+ '74':'053448c8e2ccbac56a35ed017fa6b808338f02062228a0add649ff7a319baec0',
+ '73':'462ba46da8a8bae0f6d5719b6a9c0e47add93247b48323e285aa9f72b4c35c88',
+ '71':'85784fb9b0a32ee8aaf1afe7f2ad2a3b6fd446a9aec375b1114a0f187e1632b1',
+ '67':'b0e165b67e0460ea195df4e64a6638e3a31034e7aff15dd8445928e25639c3b7',
+ '66':'69531fcee506b80296ffefffaba0eef13d07014738e28c7b4717d1f03cfff1a1',
+ '65':'e115c5c4ce8dbc7578c3ff854209e6b5e256c96413026fe8de794eee3048b702',
+ '64':'21134206102ab2c590a78f5dfb3cbd8f5c692fe49dc317df15e2ecf34c97a5b4',
+ '63':'94f857bb6b647b373457020fce037728a34fe5284772d53dcd263eba4df0fe4a',
+ '62':'b24feac989da4077e37de2ec6e95e79a06e66f699f01c4eaa66729db899cb39a',
+ '61':'a7fb5f7205345a58da5653dcfd88f47392c71b8aabaf2e0bd8b7f04e3b00560c',
+ '60':'863c6683aa2f9afa5a365a0e6807523bd9604e02bafa8f35ed0bdcb9bba197f3',
+ '59':'730de100a06f5ca114ea9289dd58031908dc49b2b3b59b656c9634537ee349a0',
+ '58':'695efbc5347aed73fef277889d8557521137f11022570845f5be5e68c764cda7',
+ '57':'b5b94516298a809b84cf71037120fb5e5847458474555d30aa9d13e354b67072',
+ '56':'5f8fc49f84bb23fe1584296bfcc77d97eb37d96d8bd48fed0592bec1413fb8d9',
+ '55':'32d0f24e314878e8bc7c5df75aa723802c65a35f753abea1b62da2583b4fdc66',
+ '54':'4ed283eb532fd44c13a93af2f00f5b48d5fe273cc9faaa7809cd97aa97518734',
+ '52':'ea242d0caa635578745f5a2c05a5130fe62f5895cbfb87cd79d3b45ea933d99c',
  '53':'1cda26a628d1f45d4b0e102d445c68932479f47e7bd84f559ef17b75efc9ac72',
  '51':'fad68efd3d0de2ae02e7aaf535f7e71ef229cdbc9a292d4209b686d41da0f09b',
  '50':'82841a2fe628bb398996571575c17c4db9bea5cec7d729c79e1700782dfd2c5a',
@@ -92,7 +113,7 @@ def unpack_inputs(archive,root,revision):
     # The original inputs archive remains usable for every revision. Only
     # revision 10's two BG atlases, their optional AutoMag tiles and header differ.
     with zipfile.ZipFile(archive) as z:
-        records=json.loads(z.read('index.json'))['3' if revision in ('4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') else revision]
+        records=json.loads(z.read('index.json'))['3' if revision in ('4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77') else revision]
         for name,digest in records.items():
             dest=root/'build'/name
             if not dest.resolve().is_relative_to((root/'build').resolve()):
@@ -102,10 +123,10 @@ def unpack_inputs(archive,root,revision):
                 raise ValueError(name)
             dest.parent.mkdir(exist_ok=True,parents=True)
             dest.write_bytes(data)
-    if revision in ('10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
-        pack=ROOT/'prebuilt'/('hud36.zip' if revision in ('36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') else 'hud10.zip')
-        digest='694d07d6b05f694b7107f14f40223fd10b571a0d5c34a12edbf5f4354b28b41c' if revision in ('36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') else HUD_DIGEST
-        if revision in ('38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+    if revision in ('10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
+        pack=ROOT/'prebuilt'/('hud36.zip' if revision in ('36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77') else 'hud10.zip')
+        digest='694d07d6b05f694b7107f14f40223fd10b571a0d5c34a12edbf5f4354b28b41c' if revision in ('36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77') else HUD_DIGEST
+        if revision in ('38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
             pack=ROOT/'prebuilt/hud38.zip'
             digest='4d09bf8d8d2dd3b52726344d51cd69795a25b90267996699b35712d499476897'
         if hashlib.sha256(pack.read_bytes()).hexdigest()!=digest:
@@ -116,7 +137,7 @@ def unpack_inputs(archive,root,revision):
                 (root/'build'/name).write_bytes(z.read(name))
         (root/'build/nitrofs/textures/hud-pickups.bin').unlink(missing_ok=True)
 
-    if revision in ('22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+    if revision in ('22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
         # The common input archive predates the A5I3 colour correction.
         with zipfile.ZipFile(ROOT/'prebuilt/particles22.zip') as z:
             for name,digest in {
@@ -145,17 +166,17 @@ def build(rev,args):
         result=root/'unreal-ds.nds'
         if result.exists() and result.stat().st_nlink>1:result.unlink()
         # The pinned SDK image contains no Python interpreter.
-        if rev in ('6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53') and not args.low_disk:
+        if rev in ('6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77') and not args.low_disk:
             run(sys.executable,'tools/prepare_sfx.py')
-            if rev in ('7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+            if rev in ('7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
                 run(sys.executable,'tools/prepare_music.py')
-        if rev in ('11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+        if rev in ('11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
             run(sys.executable,'tools/prepare_visibility.py')
-        if rev in ('14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53'):
+        if rev in ('14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
             run(sys.executable,'tools/prepare_lighting.py')
-        if rev in ('44','45','45a','46','47','48','49','50','51','53'):
+        if rev in ('44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
             run(sys.executable,'tools/prepare_character_strips.py')
-        if rev in ('43','44','45','45a','46','47','48','49','50','51','53'):
+        if rev in ('43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77'):
             run(sys.executable,'tools/prepare_weapon_strips.py')
         if args.native:
             run('make','-j2','all','symbols')
@@ -179,7 +200,7 @@ def build(rev,args):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('revision',choices=['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','all'],nargs='?',default='53')
+    p.add_argument('revision',choices=['1','2','3','4','5','6','7','8','9','10','11','12','13','14','15','16','17','18','19','20','21','22','23','24','25','26','27','28','29','30','31','32','33','34','35','36','37','38','39','40','41','42','43','44','45','45a','46','47','48','49','50','51','53','52','54','55','56','57','58','59','60','61','62','63','64','65','66','67','71','73','74','75','76','77','all'],nargs='?',default='77')
     mode=p.add_mutually_exclusive_group()
     mode.add_argument('--verify-only',action='store_true')
     mode.add_argument('--inputs',type=Path,help='Generated input archive, for a clean build without the PC files')

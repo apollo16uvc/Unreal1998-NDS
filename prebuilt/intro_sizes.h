@@ -1,0 +1,2 @@
+#define INTRO_WORDS 61039u
+#define INTRO_BATCH_WORDS 15243u

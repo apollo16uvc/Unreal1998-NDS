@@ -41,10 +41,17 @@ $(MUSIC_FILES) &: tools/prepare_music.py tools/prepare_sfx.py $(wildcard build/a
 SFX_FILES := $(sort build/sfx8/monster_alert.wav $(patsubst build/audio/%,build/sfx8/%,$(wildcard build/audio/*.wav)))
 SFX_HEADER := $(patsubst build/%,build/sfx8/%,$(wildcard build/actor_sound_ids.h))
 # Python runs on the host before Docker starts. Native make can stage it here.
-$(SFX_FILES) $(SFX_HEADER) &: tools/prepare_sfx.py prebuilt/monster_alert.wav $(wildcard build/audio/*.wav build/actor_sound_ids.h)
+$(SFX_FILES) $(SFX_HEADER) &: tools/prepare_sfx.py prebuilt/monster_alert.wav $(wildcard prebuilt/female/*.wav) $(wildcard build/audio/*.wav build/actor_sound_ids.h)
 	python3 tools/prepare_sfx.py
-build/audio/soundbank.bin: $(MUSIC_FILES) $(SFX_FILES) Makefile
-	$(BLOCKSDS)/tools/mmutil/mmutil -d build/music8/vortex.s3m $(filter-out build/music8/vortex.s3m,$(MUSIC_FILES)) $(SFX_FILES) -o $@ -h build/audio/soundbank.h
+# Append UI samples to preserve the numbering of existing campaign effects.
+MENU_SOUNDS := prebuilt/menu_move.wav prebuilt/menu_enter.wav prebuilt/thunder.wav prebuilt/flight_mflare2.wav prebuilt/flight_swmp10.wav prebuilt/flight_wind01.wav
+build/game_menu.o: build/audio/soundbank.h source/menu_state.h
+build/main.o build/game_menu.o build/save_game.o: source/game_menu.h source/save_game.h source/campaign.h
+build/unreal_hud.o build/game_menu.o: source/sights.h
+build/game_menu.o build/diagnostics.o: prebuilt/intro75_sizes.h
+build/game_menu.o: source/flyby.h source/sky63.h source/actors71.h source/torch66.h prebuilt/sky75.h
+build/audio/soundbank.bin: prebuilt/flight.it $(MUSIC_FILES) $(SFX_FILES) $(MENU_SOUNDS) Makefile
+	$(BLOCKSDS)/tools/mmutil/mmutil -d build/music8/vortex.s3m $(filter-out build/music8/vortex.s3m,$(MUSIC_FILES)) prebuilt/flight.it $(SFX_FILES) $(MENU_SOUNDS) -o $@ -h build/audio/soundbank.h
 build/audio/soundbank.h: build/audio/soundbank.bin
 build/audio/soundbank_bin.c: build/audio/soundbank.bin
 	$(BLOCKSDS)/tools/bin2c/bin2c $< build/audio
@@ -59,6 +66,9 @@ endif
 ifneq ($(wildcard build/nitrofs/maps/vortex.uds),)
 CFLAGS_ARM += -DHAVE_CAMPAIGN -DHAVE_BSP -DHAVE_TEXTURES -Ibuild
 NITRO_ARGS := -d build/nitrofs
+build/nitrofs/textures/menu.bin: prebuilt/menu76.bin
+	@mkdir -p $(@D)
+	cp $< $@
 AUDIO_OBJS :=
 build/nitrofs/soundbank.bin: build/audio/soundbank.bin
 	@test $< -ef $@ || ln -f $< $@ || cp $< $@
@@ -67,7 +77,7 @@ build/nitrofs/maps/vortex.pvs: build/nitrofs/maps/vortex.uds build/vortex_props.
 build/main.o: source/vortex_lighting.h source/mover_strips.h source/world_strips.h source/visibility_budget.h
 build/nitrofs/maps/vortex.lit: build/nitrofs/maps/vortex.uds prebuilt/vortex.lit.gz tools/prepare_lighting.py
 	python3 tools/prepare_lighting.py
-NITRO_DEPS := build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
+NITRO_DEPS := build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
 endif
 ifneq ($(wildcard build/vortex_props.h),)
 CFLAGS_ARM += -DHAVE_VORTEX_PROPS
@@ -106,7 +116,7 @@ build/main.o build/scene.o: build/benchmark_config.h
 endif
 ifneq ($(wildcard build/hud_assets.h),)
 CFLAGS_ARM += -DHAVE_UNREAL_HUD -Ibuild
-HUD_OBJ := build/unreal_hud.o
+HUD_OBJ := build/unreal_hud.o build/game_menu.o build/save_game.o
 build/unreal_hud.o: build/hud_assets.h
 endif
 ifneq ($(wildcard build/dispersion_assets.h),)
@@ -139,6 +149,7 @@ symbols: build/unreal-ds.elf
 docker-symbols: $(CHARACTER_HEADER) $(STRIP_HEADER) $(MUSIC_FILES) $(SFX_FILES) $(SFX_HEADER)
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/work" -w /work $(SDK_IMAGE) make symbols
 test:
+	sh tests/save_game_test.sh
 ifneq ($(wildcard build/audio/soundbank.bin),)
 	python3 tests/sfx8_test.py
 	python3 tests/music8_test.py

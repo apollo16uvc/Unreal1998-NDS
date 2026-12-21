@@ -194,9 +194,10 @@ int main(void) {
      * material; runtime audits verify the exact shared-material allocation. */
     texture_bytes+=GAME_TEXTURE_COUNT*16*16;
     assert(texture_bytes<=TEXTURE_VRAM_CAPACITY && palette_bytes<=PALETTE_VRAM_CAPACITY);
-    /* Scene capacity includes the weapon, effects and debris reservations. */
-    assert(SCENE_DRAW_LIMIT<2048);
-    assert(SCENE_VERTEX_LIMIT<6144);
+    /* Inclusive RAM capacities. The renderer subtracts the weapon, effects
+     * and debris reservations from these counts each frame. */
+    assert(SCENE_DRAW_LIMIT > 0 && SCENE_DRAW_LIMIT <= 2048);
+    assert(SCENE_VERTEX_LIMIT > 0 && SCENE_VERTEX_LIMIT <= 6144);
     for (unsigned i=0;i<bsp_scene.triangle_count;i++) {
         assert(bsp_scene.materials[i]<GAME_TEXTURE_COUNT);
         assert(!!game_texture_alpha[bsp_scene.materials[i]]==!!(bsp_scene.flags[i]&8));

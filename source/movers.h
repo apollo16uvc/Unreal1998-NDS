@@ -15,6 +15,7 @@ typedef struct {
     int16_t (*triangles)[9];
 } Movers;
 int movers_init(Movers *m,const MapFile *map);
+void movers_rebuild(Movers *m);
 void movers_release(Movers *m);
 void movers_trigger(Movers *m,unsigned actor,int untrigger);
 void movers_tick(Movers *m,Player *p);

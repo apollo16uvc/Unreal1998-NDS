@@ -4,7 +4,10 @@
 #include <string.h>
 #include "unreal_hud.h"
 #include "hud_touch_map.h"
+#include "game_menu.h"
+#include "sights.h"
 
+static u8 original_sight[256] __attribute__((aligned(4)));
 static int status_bg,background,shown=-1,mag_art;
 static unsigned short console_colors[256] __attribute__((aligned(4)));
 
@@ -19,6 +22,7 @@ int unreal_hud_init(void) {
     if(!upload)return 0;
     int ok=read_art("nitro:/textures/hud.bin",upload,STATUS_BYTES);
     if(ok){
+        memcpy(original_sight,upload+64*STATUS_RETICLE,sizeof(original_sight));
         status_bg=bgInit(1,BgType_Text8bpp,BgSize_T_256x256,7,0);
         bgHide(status_bg);
         DC_FlushRange(upload,STATUS_BYTES);
@@ -188,9 +192,18 @@ int unreal_mag_hud(int enabled) {
 }
 void unreal_status_draw(int health,int armor,int kevlar,int weapon,unsigned owned,
                         const unsigned ammo[2],unsigned pistol_capacity) {
-    static int previous[9]={-1};
+    static int previous[10]={-1};
+    int shape=menu_settings.crosshair;
+    if(previous[9]!=shape){
+        // Reuse the four original reticle tiles without extra palette or VRAM.
+        u8 sight[256] __attribute__((aligned(4)));
+        memcpy(sight,original_sight,sizeof(sight));
+        if(shape)for(int y=0;y<16;y++)for(int x=0;x<16;x++)
+            sight[(y/8*2+x/8)*64+y%8*8+x%8]=sight_pixel(shape,x-8,y-8)?11:0;
+        memcpy((u8 *)bgGetGfxPtr(status_bg)+STATUS_RETICLE*64,sight,sizeof(sight));
+    }
     int state[]={health,armor,kevlar,weapon,(int)owned,(int)ammo[0],(int)ammo[1],
-                 (int)pistol_capacity,mag_art};
+                 (int)pistol_capacity,mag_art,shape};
     if(!memcmp(previous,state,sizeof(state)))return;
     memcpy(previous,state,sizeof(state));
     u16 *map=bgGetMapPtr(status_bg);
@@ -201,7 +214,7 @@ void unreal_status_draw(int health,int armor,int kevlar,int weapon,unsigned owne
     instrument(map,2,armed?(weapon?STATUS_MAG_ICON:STATUS_DISP):STATUS_EMPTY,
                armed?(int)ammo[weapon]:-1,10);
     patch(map,24,STATUS_ROW,8,4,RACK_TILE);
-    if(armed)patch(map,15,9,2,2,STATUS_RETICLE);
+    if(armed && shape!=4)patch(map,15,9,2,2,STATUS_RETICLE);
     else for(unsigned row=9;row<11;row++)map[row*32+15]=map[row*32+16]=0;
     reserve_panel(owned,weapon,ammo,pistol_capacity);
 }

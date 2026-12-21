@@ -51,6 +51,7 @@ typedef struct {
     unsigned duct_event,duct_flash;
     ImpactLight impacts[4];
     unsigned impact_cursor;
+    unsigned skill;
 
 } Campaign;
 unsigned campaign_zone(const Scene *scene,const int32_t point[3]);

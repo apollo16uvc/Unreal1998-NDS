@@ -126,6 +126,7 @@ static void transform(Movers *m,unsigned index) {
         }
     }
 }
+void movers_rebuild(Movers *m){for(unsigned i=0;i<m->map->mover_count;i++)transform(m,i);}
 int movers_init(Movers *m,const MapFile *map) {
     *m=(Movers){.map=map};
     if(!map->mover_count)return 1;

@@ -59,6 +59,53 @@ def encode(idx,uv,mat,flags,compact):
     print(len(mat),len(idx),cost,strips,singles)
     return cost,words
 
+# These retail character groups are tied to the export digest checked above.
+# Only opaque, consistently paired interior triangles may be rejected.
+characters={9,10,13,14,15,18,21,23,25}
+# Interior faces exposed through mesh openings, even when every cutout
+# is fully transparent. Store original vertex triples, independent of strip
+# order. See verification/vortex52/coverage.c and exceptions.py.
+exposed={
+    14: {(177, 178, 179)},
+    18: {(222, 223, 228), (235, 240, 241), (225, 241, 242), (234, 235, 240), (234, 239, 240), (235, 236, 241), (223, 239, 240), (222, 227, 228), (224, 225, 241)},
+    21: {(235, 240, 241), (225, 241, 242), (234, 235, 240), (235, 236, 241)},
+    25: {(121, 130, 133), (132, 139, 140), (132, 140, 163), (64, 119, 120), (121, 122, 141), (128, 134, 135), (128, 130, 134), (117, 118, 119), (125, 132, 141), (126, 128, 129), (119, 121, 130), (132, 133, 141), (132, 135, 163), (67, 118, 122), (118, 121, 122), (124, 125, 132), (107, 108, 116), (132, 134, 135), (116, 117, 118), (137, 138, 163), (137, 139, 140), (149, 212, 213), (130, 133, 134), (120, 126, 129), (137, 140, 163), (64, 117, 119), (67, 116, 118), (118, 119, 121), (135, 138, 163), (119, 120, 130), (65, 108, 117), (120, 129, 130), (121, 133, 141), (108, 116, 117)},
+}
+run_counts=[]
+def backface_mask(g,words):
+    prefix=f'prop_g{g}_'
+    idx=numbers(prefix+'triangles')
+    flags=numbers(prefix+'flags')
+    triangles=list(zip(*[iter(idx)]*3))
+    def edges(t):return [(a,b) for a,b,_ in rotations(t)]
+    # The sole opaque two-sided Skaarjw triangle is a degenerate sentinel.
+    opaque=[t for t,f in zip(triangles,flags) if not f and len(set(t))==3]
+    counts=Counter(e for t in opaque for e in edges(t))
+    rim={a for e,n in counts.items() if n!=1 or counts[e[::-1]]!=1 for a in e}
+    protected=exposed.get(g,set())
+    assert protected.issubset({tuple(sorted(t)) for t in opaque})
+    safe={min(rotations(t)) for t in opaque
+          if not rim.intersection(t) and tuple(sorted(t)) not in protected}
+    result=[]
+    at=commands=0
+    while at<len(words):
+        commands+=1
+        key,count=words[at:at+2]
+        at+=2
+        verts=words[at:at+2*abs(count):2]
+        at+=2*abs(count)
+        if count<0:
+            result.extend([0]*(-count//3))
+            continue
+        assert count<256
+        for j in range(count-2):
+            a,b,c=verts[j:j+3]
+            t=(b,a,c) if j%2 else (a,b,c)
+            result.append(int(not (key&15) and min(rotations(t)) in safe))
+    run_counts.append(commands)
+    assert len(result)==len(flags)
+    return [sum(bit<<n for n,bit in enumerate(result[k:k+8])) for k in range(0,len(result),8)]
+
 def wide_streams():
     # Keep partially transparent glass, blood and flare glow faces in order.
     result = []
@@ -93,6 +140,9 @@ for g in groups:
     print(g,groups[g],end=" ")
     cost,words = convert(g)
     costs[g] = cost
+    if g in characters:
+        mask=backface_mask(g,words)
+        extra.append(f'static const unsigned char backface_{g}[]={{'+','.join(map(str,mask))+'};')
     # The original geometry is now unreferenced and drops out at link time.
     tail = re.sub(rf'prop_g{g}_(triangles|uv|materials|flags)\b','0',tail)
     extra.append(f'static const unsigned short character_{g}[]={{')
@@ -103,6 +153,9 @@ extra.append('static const CharacterStream character_streams[]={')
 for g in ids:
     extra.append(f'{{character_{g},sizeof(character_{g})/2,{costs[g]}}},' if g in groups else '{0},')
 extra.append('};')
+extra.append('static const unsigned char *const backface_masks[]={'+
+             ','.join(f'backface_{g}' if g in characters else '0' for g in ids)+'};')
+extra.append(f'#define CHARACTER_MAX_RUNS {max(run_counts)}')
 extra.extend(wide_streams())
 # Drop obsolete pointers from the dynamic mesh descriptors, keeping poses.
 debris = (root/'vortex_debris.h').read_text()
