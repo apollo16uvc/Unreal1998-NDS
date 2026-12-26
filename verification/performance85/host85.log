@@ -1,0 +1,84 @@
+player_test
+PASS: gravity, Human collision height/radius, jump/landing, wall stop and pause
+movers_test
+PASS: triangle collision, timed doors, trigger reference counts, lift carrying and original brush rotation
+scene_test
+PASS: original BSP half-space rules, sphere radius, wall stop, pause, frustum and far plane
+culling85_test
+PASS build/nitrofs/maps/vortex.uds identical ordered face lists and budgets at 1447 poses
+PASS build/nitrofs/maps/nyleve.uds identical ordered face lists and budgets at 1200 poses
+world_occlusion_test
+PASS subtree, protected budget, alpha, boundary, near clearance
+portal_test
+PASS conservative portals build/campaign/vortex/Vortex2.uds: 480 poses, 480 zone reductions, 3335 rejected candidates independently BSP-occluded
+Zone fingerprint: bccc2d7e38b805ff
+PASS conservative portals build/campaign/nyleve/NyLeve.uds: 240 poses, 240 zone reductions, 68 rejected candidates independently BSP-occluded
+Zone fingerprint: 0a481c42752f01cf
+model_visibility_test
+PASS convex-cell occlusion: opaque wall, visible box edges and eye inside solid
+PASS model portal windows: 120 poses, 7064 boxes rejected; no visible open sampled point removed; unknown/stale contexts retained
+visibility_budget_test
+PASS 98460 occluded boxes verified against all eight corner rays
+campaign_test
+Grounded build/campaign/vortex/Vortex2.uds at -5074 -4510 1741
+Grounded build/campaign/nyleve/NyLeve.uds at 2250 174 -2211
+PASS: both retail spawns settle; unarmed inventory and original-location pickups consume once
+vortex_logic_test
+PASS: original event instigator, sounds, earthquakes/pause, blockers, armor, traveling bolts, charge/recharge, Skaarj alarm destruction
+vortex_events
+PASS Vortex shaft isolation (468 faces), corridor and fan doorway fades
+Trigger 1379  1 dispatches
+Trigger 1978  25 dispatches
+Trigger 1997  1 dispatches
+Translator 2069  ATTENTION ALL PRISONERS: Remember,
+Trigger 2125  1 dispatches
+Translator 2240  First Officer's Log: Vortex Rikers
+Translator 2315  Navigator's Log: Vortex Rikers. We
+Translator 2452  Captain's Log S. Kroon: Vortex Rik
+Trigger 2593  1 dispatches
+Trigger 2594  1 dispatches
+Trigger 2595  1 dispatches
+Trigger 2746  6 dispatches
+Trigger 3226  1 dispatches
+Trigger 3235  3 dispatches
+Trigger 3581  6 dispatches
+Trigger 3589  3 dispatches
+Trigger 4018  1 dispatches
+Trigger 4695  2 dispatches
+Translator 5167  ATTENTION ALL PRISONERS: Lights ou
+Translator 5306  Chief Security Guard's Log: Prison
+Translator 5491  Engine Foreman's Log: Prison vesse
+Trigger 5695  3 dispatches
+Trigger 5696  1 dispatches
+Trigger 5697  1 dispatches
+Trigger 5698  1 dispatches
+Trigger 5700  1 dispatches
+Trigger 6258  1 dispatches
+Trigger 6286  2 dispatches
+Trigger 6301  2 dispatches
+Trigger 6308  1 dispatches
+Trigger 6316  7 dispatches
+Trigger 6321  1 dispatches
+Trigger 6325  7 dispatches
+Trigger 6327  1 dispatches
+Trigger 6328  1 dispatches
+Trigger 6329  2 dispatches
+Trigger 6390  1 dispatches
+Translator 6686  Boris Clague's Diary, day 3: I hav
+Translator 6687  Jonas Gershwin's Diary, day 204: T
+Translator 6695  Benjamin Nathaniel's Diary, day 93
+Trigger 7678  1 dispatches
+Translator 8004  Prisoner 853, James Cavanaugh read
+Trigger 8108  1 dispatches
+Trigger 8110  1 dispatches
+Translator 8256  Chief Medical Officer's Log: Priso
+PASS exit light floor and pulse range 7..14
+PASS duct alarm across 16 seeds, first detonation 19 to 28 ticks after trigger
+PASS retail translator, trigger chains, dispatchers, music events, chair, escape, zones and lift
+PASS ram
+Saved both generations
+PASS read
+PASS recover
+Saved both generations
+PASS legacy
+PASS read

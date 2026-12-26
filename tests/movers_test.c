@@ -20,7 +20,22 @@ int main(void) {
     int32_t box[3]={17,39,17},at[3]={0,38,0};assert(!movers_open(&m,at,box));at[1]=40;assert(movers_open(&m,at,box));
     int32_t from[3]={0,30,0},to[3]={0,-30,0};SceneHit hit;unsigned actor=99;
     assert(movers_trace(&m,from,to,&hit,&actor) && actor==0);
+    assert(movers_block_sight(&m,from,to));
+    mesh[0].flags=mesh[1].flags=8;
+    assert(!movers_block_sight(&m,from,to));
+    mesh[0].flags=mesh[1].flags=0;
     assert(hit.position[1]==0 && hit.fraction==32768 && hit.normal[1]>16000);
+    /* Start outside the candidate volume, then restore the same brush
+     * inside it without changing the player. A cache hit must still bump. */
+    unsigned old_revision=movers_revision();
+    m.states[0].position[1]=800;movers_rebuild(&m);
+    assert(old_revision!=movers_revision());
+    at[1]=38;
+    assert(movers_open(&m,at,box) && !movers_block_sight(&m,from,to));
+    m.states[0].position[1]=0;movers_rebuild(&m);
+    assert(!movers_open(&m,at,box));
+    m.states[0].bumped=0;
+    assert(!movers_open(&m,at,box) && m.states[0].bumped);
     from[0]=300;to[0]=300;assert(!movers_trace(&m,from,to,&hit,&actor));
     p.position[0]=300*65536;
     movers_trigger(&m,0,0);

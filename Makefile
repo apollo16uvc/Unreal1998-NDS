@@ -134,6 +134,8 @@ build/%.o: source/%.c source/world.h
 	@mkdir -p build
 	$(CC_ARM) $(CFLAGS_ARM) -MMD -MP -c $< -o $@
 # ARM instructions give the hot BSP loops conditional execution and long multiply.
+build/movers.o: source/movers.c
+	$(CC_ARM) $(filter-out -mthumb,$(CFLAGS_ARM)) -marm -MMD -MP -c $< -o $@
 build/scene.o: source/scene.c
 	$(CC_ARM) $(filter-out -mthumb,$(CFLAGS_ARM)) -marm -MMD -MP -c $< -o $@
 # Preserved reflection experiment; not linked into the production ROM.

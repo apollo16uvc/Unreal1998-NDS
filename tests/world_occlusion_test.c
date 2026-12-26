@@ -15,6 +15,15 @@ int main(void){
     Scene s={.triangles=tris,.tree=tree,.flags=flags,.bounds=bounds,.materials=mat,
         .tree_count=5,.triangle_count=3,.near_clip=4,.far_clip=600};
     SceneCamera c={0};uint16_t out[SCENE_DRAW_LIMIT];
+    /* Cross a facing boundary without leaving the 16-unit cache region,
+     * then traverse it again from another cache origin. */
+    SceneFace faces[3]={{{16384,0,0},0},{{16384,0,0},0},{{16384,0,0},0}};
+    s.faces=faces;
+    for(int x=-40;x<=40;x++){
+        c.position[0]=x;
+        assert(scene_visible(&s,&c,out).drawn==(!RENDER_CPU_CULL || x>=-1?3u:0u));
+    }
+    s.faces=NULL;c.position[0]=0;
     assert(scene_visible(&s,&c,out).drawn==3);
     SceneStats v=scene_occluded(&s,&c,out,protected,alpha);
     assert(v.drawn==(RENDER_CPU_CULL?1u:3u) && v.visited==(RENDER_CPU_CULL?3u:5u));

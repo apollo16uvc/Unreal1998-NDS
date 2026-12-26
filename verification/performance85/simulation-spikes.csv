@@ -1,0 +1,45 @@
+refresh,wp,max_observed_tick_ms,new_samples_near_tick
+394,1,10.66,vrikers.vrikers.prisone8
+416,2,12.41,ambmodern.looping.hum1
+670,9,11.92,doorsmod.general.mdend51
+1367,16,30.34,unreali.general.explo1
+2853,28,14.18,vrikers.vrikers.amba4a
+3032,30,12.13,amboutside.oneshot.quake32
+3941,41,22.58,"ambancient.oneshot.mcreak1, doorsanc.other.chainds6"
+3961,41,11.18,
+4155,42,14.79,ambmodern.looping.elec6
+4221,44,13.08,vrikers.vrikers.ambc2a
+4234,44,11.49,ambmodern.oneshot.scream10
+4238,44,12.25,ambmodern.looping.machine9
+4613,49,20.2,ambmodern.oneshot.scream4
+4658,49,11.21,
+4856,52,17.23,ambmodern.looping.bigelec7
+4935,53,16.38,ambmodern.oneshot.scream6
+4946,54,17.78,
+5541,70,17.35,vrikers.vrikers.restricted
+5924,73,13.69,ambmodern.looping.brokenhum
+6518,82,17.23,
+6674,85,14.57,
+6908,88,10.76,
+7124,93,22.12,"doorsmod.general.mdoorl20, doorsmod.general.mdoors23"
+7182,94,11.24,doorsmod.general.mdend51
+7786,102,17.72,vrikers.vrikers.restricted
+8708,109,13.29,unreali.automag.shot
+8768,109,11.27,
+9036,109,15.4,vrikers.vrikers.ambc2a
+9170,109,11.31,
+9512,109,10.39,
+9578,109,15.15,
+9680,109,10.79,
+11240,134,13.47,
+11361,136,10.94,doorsmod.general.mdoors21
+11481,136,20.99,"doorsmod.general.mdoorl22, doorsmod.general.mdoors23"
+11517,137,10.76,ambmodern.oneshot.scream10
+11775,138,10.24,ambancient.oneshot.explo6
+11852,138,19.31,ambmodern.oneshot.scream13
+12340,142,10.72,amboutside.oneshot.quake31
+12602,144,18.24,ambmodern.oneshot.scream6
+12629,144,10.66,doorsmod.general.mdoore22
+13040,151,42.72,ambancient.oneshot.glassb3
+13256,153,10.33,
+13260,153,11.73,

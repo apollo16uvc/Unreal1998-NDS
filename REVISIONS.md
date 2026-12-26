@@ -1,4 +1,16 @@
-# Unreal DS revision 80
+# Unreal DS revision 85
+
+Place the shared `inputs.zip` beside `rebuild.py` and run `python3 rebuild.py 85 --inputs inputs.zip`.
+Add `--native` for the pinned local SDK. See [R85 performance comparison](verification/performance85/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 84
+
+Build with `python3 rebuild.py 84 --inputs inputs.zip` from the extracted project directory.
+Add `--native` for the pinned local SDK. See [R84 performance comparison](verification/performance84/RESULTS.md).
+Earlier revisions use separate source snapshots.
+
+## Revision 80
 
 Build with `python3 rebuild.py 80 --inputs inputs.zip` from the extracted project directory.
 Add `--native` for the pinned local SDK. See [R80 controls and verification](verification/menu80/RESULTS.md).

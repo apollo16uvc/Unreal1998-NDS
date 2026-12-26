@@ -95,6 +95,11 @@ int scene_box_open(const Scene *s,const int32_t position[3],const int32_t extent
 void scene_tick(const Scene *s, SceneCamera *camera, int forward, int strafe, int vertical, int turn, int look);
 int scene_vertical_tangent(void);
 void scene_set_view_height(unsigned height);
+/* Optional immutable, per-map culling records. The caller owns storage
+ * for triangle_count words and must rebuild after geometry changes. */
+int scene_pack_culling(const Scene *s,uint32_t *records);
+SceneStats scene_occluded_packed(const Scene *s,const SceneCamera *camera,uint16_t out[SCENE_DRAW_LIMIT],
+                          const uint8_t *protected_bits,const uint8_t *alpha,const uint32_t *records);
 SceneStats scene_occluded(const Scene *s,const SceneCamera *camera,uint16_t out[SCENE_DRAW_LIMIT],
                           const uint8_t *protected_bits,const uint8_t *alpha);
 SceneStats scene_visible(const Scene *s, const SceneCamera *camera, uint16_t out[SCENE_DRAW_LIMIT]);

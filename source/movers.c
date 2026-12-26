@@ -46,9 +46,41 @@ static int collides(const Movers *m,unsigned index,const int32_t p[3],const int3
     for(unsigned k=d->first;k<(unsigned)d->first+d->count;k++) if(mover_triangle_box(m->triangles[k],p,e))return 1;
     return 0;
 }
+/* Most player queries are clustered at the same door or landing.
+ * Cache only a conservative candidate set. Exact SAT and bump ordering
+ * still run for every overlapping brush. */
+static struct {
+    const Movers *owner;
+    int32_t low[3],high[3];
+    unsigned count;
+    uint8_t ids[128];
+} nearby;
+static unsigned geometry_revision;
+unsigned movers_revision(void){return geometry_revision;}
+static void changed(void){
+    nearby.owner=NULL;
+    geometry_revision++;
+}
 int movers_open(void *context,const int32_t p[3],const int32_t e[3]) {
     Movers *m=context;
-    for(unsigned i=0;i<m->map->mover_count;i++) if(collides(m,i,p,e)) { m->states[i].bumped=1;return 0; }
+    int rebuild=nearby.owner!=m;
+    for(int j=0;j<3;j++)
+        if(p[j]-e[j]<nearby.low[j] || p[j]+e[j]>nearby.high[j])rebuild=1;
+    unsigned total=m->map->mover_count;
+    if(rebuild && total<=128){
+        int32_t expanded[3];
+        for(int j=0;j<3;j++){
+            expanded[j]=e[j]+256;
+            nearby.low[j]=p[j]-expanded[j];nearby.high[j]=p[j]+expanded[j];
+        }
+        nearby.count=0;nearby.owner=m;
+        for(unsigned i=0;i<total;i++)
+            if(overlaps(&m->states[i].bounds,p,expanded))nearby.ids[nearby.count++]=i;
+    }
+    for(unsigned n=0;n<(total<=128?nearby.count:total);n++){
+        unsigned i=total<=128?nearby.ids[n]:n;
+        if(collides(m,i,p,e)){m->states[i].bumped=1;return 0;}
+    }
     return 1;
 }
 static int trace_filtered(const Movers *m,const int32_t start[3],const int32_t end[3],SceneHit *hit,unsigned *actor,int optical) {
@@ -57,7 +89,7 @@ static int trace_filtered(const Movers *m,const int32_t start[3],const int32_t e
         const MoverDef *d=&m->map->movers[i];
         const SceneBounds *box=&m->states[i].bounds;
         int outside=0;
-        for(int j=0;j<3;j++) if((start[j]<box->low[j] && end[j]<box->low[j]) || (start[j]>box->high[j] && end[j]>box->high[j]))outside=1;
+        for(int j=0;j<3;j++) if((start[j]<box->low[j] && end[j]<box->low[j]) || (start[j]>box->high[j] && end[j]>box->high[j])){outside=1;break;}
         if(outside)continue;
         /* Ignore invisible collision caps and translucent faces only for
          * lens visibility. Still test solid frames and movers beyond. */
@@ -79,6 +111,7 @@ static int trace_filtered(const Movers *m,const int32_t start[3],const int32_t e
                 positive|=side>0;negative|=side<0;
             }
             if(positive && negative)continue;
+            if(!hit){if(n[0] || n[1] || n[2])return 1;continue;} /* visibility needs any blocker, not the closest normal */
             float length=sqrtf((float)n[0]*n[0]+(float)n[1]*n[1]+(float)n[2]*n[2]);
             if(length<1)continue;
             best=(unsigned)fraction;found=1;*actor=d->actor;hit->fraction=best;
@@ -87,6 +120,9 @@ static int trace_filtered(const Movers *m,const int32_t start[3],const int32_t e
     }
     return found;
 }
+int movers_block_sight(const Movers *m,const int32_t start[3],const int32_t end[3]){
+    return trace_filtered(m,start,end,NULL,NULL,1);
+}
 int movers_trace_opaque(const Movers *m,const int32_t start[3],const int32_t end[3],SceneHit *hit,unsigned *actor) {
     return trace_filtered(m,start,end,hit,actor,1);
 }
@@ -94,6 +130,7 @@ int movers_trace(const Movers *m,const int32_t start[3],const int32_t end[3],Sce
     return trace_filtered(m,start,end,hit,actor,0);
 }
 static void transform(Movers *m,unsigned index) {
+    changed();
     const MoverDef *d=&m->map->movers[index];MoverState *s=&m->states[index];
     /* ABrush::BuildCoords: multiply coordinate axes by yaw, pitch, roll.
      * This is the engine's brush transform, including its sign convention. */
@@ -128,6 +165,7 @@ static void transform(Movers *m,unsigned index) {
 }
 void movers_rebuild(Movers *m){for(unsigned i=0;i<m->map->mover_count;i++)transform(m,i);}
 int movers_init(Movers *m,const MapFile *map) {
+    changed();
     *m=(Movers){.map=map};
     if(!map->mover_count)return 1;
     m->states=calloc(map->mover_count,sizeof(*m->states));m->triangles=calloc(map->mover_triangle_count,sizeof(*m->triangles));
@@ -139,7 +177,7 @@ int movers_init(Movers *m,const MapFile *map) {
     }
     return 1;
 }
-void movers_release(Movers *m){free(m->states);free(m->triangles);memset(m,0,sizeof(*m));}
+void movers_release(Movers *m){changed();free(m->states);free(m->triangles);memset(m,0,sizeof(*m));}
 static void start(MoverState *s,unsigned target,int opening) {
     for(int j=0;j<3;j++){s->start_position[j]=s->position[j];s->start_rotation[j]=s->rotation[j];}
     if(opening && !s->active && !s->key)s->events|=4;
@@ -205,6 +243,7 @@ void movers_tick(Movers *m,Player *p) {
                s->bounds.high[j]+shift[j]>INT16_MAX)translate=0;
         }
         if(translate){
+            if(shift[0] || shift[1] || shift[2])changed();
             for(int j=0;j<3;j++){s->bounds.low[j]+=shift[j];s->bounds.high[j]+=shift[j];}
             for(unsigned k=d->first;k<d->first+d->count;k++){
                 int16_t *v=m->triangles[k];

@@ -145,7 +145,9 @@ static unsigned occlusion_triangle_count,occlusion_plane_count;
 enum { MAX_HAZARDS=1024 };
 static uint16_t hazard_ids[MAX_HAZARDS];
 static unsigned hazard_count;
-void scene_occlusion_reset(void){occlusion_planes=NULL;}
+static const SceneFace *facing_faces;
+static int32_t facing_origin[3];
+void scene_occlusion_reset(void){occlusion_planes=NULL;facing_faces=NULL;}
 static int opaque_plane(const Scene *s,unsigned id) {
     if(!s->faces || !s->flags || id>=32768)return 0;
     if(occlusion_planes!=s->planes || occlusion_faces!=s->faces || occlusion_flags!=s->flags || occlusion_triangle_count!=s->triangle_count || occlusion_plane_count!=s->plane_count){
@@ -446,21 +448,65 @@ static DTCM_DATA uint32_t plane_facing[256];
 #else
 static uint32_t plane_facing[256];
 #endif
-static inline int facing_eye(const Scene *s,unsigned i,const int32_t eye[3]){
-    unsigned key=s->face_indices?s->face_indices[i]:i;
+static inline int facing_eye(const Scene *s,unsigned key,const int32_t eye[3]){
     unsigned slot=key&255;
     uint32_t entry=plane_facing[slot];
     if((entry>>1)==key+1)return entry&1;
     const SceneFace *face=s->faces+key;
     int32_t d=face->normal[0]*eye[0]+face->normal[1]*eye[1]+face->normal[2]*eye[2]-face->distance*16384;
     unsigned visible=d>=-16384;
-    plane_facing[slot]=((key+1)<<1)|visible;
+    /* The eye stays within 16 units of the anchor. Any two points in
+     * that box differ by at most 32 per axis. Cache only decisions that
+     * cannot flip anywhere in it, including on the -1 unit tolerance. */
+    int reach=32*(abs(face->normal[0])+abs(face->normal[1])+abs(face->normal[2]));
+    if(d>=reach-16384 || d< -reach-16384)
+        plane_facing[slot]=((key+1)<<1)|visible;
     return visible;
 }
-SCENE_HOT SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t out[SCENE_DRAW_LIMIT],
-                                    const uint8_t *protected_bits,const uint8_t *alpha){
+/* One aligned load instead of chasing flags, zone pairs, face indices
+ * and normals across the ARM9 data cache. Low 16 bits hold a signed
+ * axial distance or the exact face key for the general plane test.
+ * Directions 1..6 select signed eye components. Zero is two-sided. */
+int scene_pack_culling(const Scene *s,uint32_t *records){
+    if(!records || !s->faces || !s->flags || !s->triangle_zones ||
+       !s->bounds || s->triangle_count>65535)return 0;
+    for(unsigned i=0;i<s->triangle_count;i++){
+        unsigned flags=s->flags[i],key=s->face_indices?s->face_indices[i]:i;
+        const SceneFace *face=s->faces+key;
+        if(key>=65535)return 0;
+        unsigned dir=0;
+        if(flags&2){records[i]=UINT32_MAX;continue;}
+        if(!(flags&1)){
+            dir=7;
+            for(unsigned k=0;k<3;k++){
+                if(abs(face->normal[k])!=16384 || face->normal[(k+1)%3] ||
+                   face->normal[(k+2)%3])continue;
+                dir=1+2*k+(face->normal[k]<0);
+                key=(uint16_t)face->distance;
+                break;
+            }
+        }
+        records[i]=key|(dir<<16)|((flags&16)<<15)|
+            ((uint32_t)s->triangle_zones[i][0]<<20)|((uint32_t)s->triangle_zones[i][1]<<26);
+    }
+    return 1;
+}
+SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t out[SCENE_DRAW_LIMIT],
+                          const uint8_t *protected_bits,const uint8_t *alpha){
+    return scene_occluded_packed(s,c,out,protected_bits,alpha,NULL);
+}
+SCENE_HOT SceneStats scene_occluded_packed(const Scene *s,const SceneCamera *c,uint16_t out[SCENE_DRAW_LIMIT],
+                                    const uint8_t *protected_bits,const uint8_t *alpha,const uint32_t *records){
+    if(!RENDER_CPU_CULL)records=NULL;
     WorldOcclusion oc={0};
-    memset(plane_facing,0,sizeof(plane_facing));
+    if(!facing_faces || facing_faces!=s->faces ||
+       abs(c->position[0]-facing_origin[0])>16 ||
+       abs(c->position[1]-facing_origin[1])>16 ||
+       abs(c->position[2]-facing_origin[2])>16){
+        memset(plane_facing,0,sizeof(plane_facing));
+        memcpy(facing_origin,c->position,sizeof(facing_origin));
+        facing_faces=s->faces;
+    }
     int enabled=RENDER_CPU_CULL && alpha && s->bounds && s->flags && s->materials;
     model_scene=NULL;
     SceneStats stats={0};
@@ -480,6 +526,13 @@ SCENE_HOT SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t
         }
         p->visibility=PORTAL_CLIPPED;
         for(int j=0;j<3;j++){p->normal[0][j]=r[j]*256-f[j]*q->x0;p->normal[1][j]=f[j]*q->x1-r[j]*256;p->normal[2][j]=u[j]*256-f[j]*q->y0;p->normal[3][j]=f[j]*q->y1-u[j]*256;}
+    }
+    uint8_t zone_state[64];
+    for(unsigned z=0;z<64;z++)zone_state[z]=(uint8_t)portal_clips[z].visibility;
+    int32_t axial[7]={0};
+    for(unsigned k=0;k<3;k++){
+        axial[1+2*k]=1+c->position[k];
+        axial[2+2*k]=1-c->position[k];
     }
     ClipPlane clip[6]={0};
     for (int j=0;j<3;j++) {
@@ -525,16 +578,31 @@ SCENE_HOT SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t
             stack[top++]=(struct Work){(uint16_t)near,(uint8_t)mask,(uint8_t)walls};
         } else {
             for (unsigned i=n->first;i<(unsigned)n->first+n->count && i<s->triangle_count;i++) {
+                unsigned flags;
                 int clipped=0;
-                if(RENDER_CPU_CULL && s->triangle_zones){
-                    const uint8_t *pair=s->triangle_zones[i];
-                    int a=portal_clips[pair[0]].visibility,b=portal_clips[pair[1]].visibility;
-                    if(!(a|b))continue;
-                    clipped=(a|b)==PORTAL_CLIPPED;
+                if(records){
+                    uint32_t word=records[i];
+                    if(word==UINT32_MAX)continue;
+                    unsigned state=zone_state[(word>>20)&63]|zone_state[word>>26];
+                    if(!state)continue;
+                    clipped=state==PORTAL_CLIPPED;
+                    unsigned dir=(word>>16)&7;
+                    if(dir==7){
+                        if(!facing_eye(s,word&65535,c->position))continue;
+                    }else if(dir && axial[dir]<(int16_t)word)continue;
+                    flags=(word>>15)&16;
+                }else{
+                    if(RENDER_CPU_CULL && s->triangle_zones){
+                        const uint8_t *pair=s->triangle_zones[i];
+                        unsigned state=zone_state[pair[0]]|zone_state[pair[1]];
+                        if(!state)continue;
+                        clipped=state==PORTAL_CLIPPED;
+                    }
+                    flags=s->flags?s->flags[i]:0;
+                    if(flags&2)continue;
+                    if(RENDER_CPU_CULL && s->faces && !(flags&1) &&
+                       !facing_eye(s,s->face_indices?s->face_indices[i]:i,c->position))continue;
                 }
-                unsigned flags=s->flags ? s->flags[i] : 0;
-                if (flags&2) continue;
-                if(RENDER_CPU_CULL && s->faces && !(flags&1) && !facing_eye(s,i,c->position))continue;
                 if (mask) {
                     const SceneBounds *bounds=s->bounds ? &s->bounds[i] : NULL;
                     SceneBounds fallback;

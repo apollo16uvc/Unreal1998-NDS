@@ -858,19 +858,41 @@ static void props_init(void) {
 }
 /* A positive sightline earns a geometry reservation. Failed rays only affect
  * priority: a limb or the edge of a model can still be visible. */
-static int prop_in_sight(const ActorState *state,const ActorDef *actor) {
-    SceneHit hit;
-    unsigned blocking_actor;
+/* Keep the static BSP trace separate from the dynamic brush trace.
+ * A moving door invalidates the latter even with a stationary eye. */
+typedef struct {
+    int32_t eye[3],target[3];
+    unsigned generation,revision;
+    uint8_t valid,wall,blocked;
+} SightRay;
+static SightRay sight_rays[PROP_INSTANCE_COUNT][2];
+static int clear_sight(SightRay *ray,const int32_t target[3]){
+    const int32_t *eye=retail_camera.position;
+    unsigned revision=movers_revision();
+    if(!ray->valid || ray->generation!=scene_generation ||
+       memcmp(ray->eye,eye,sizeof(ray->eye)) || memcmp(ray->target,target,sizeof(ray->target))){
+        SceneHit hit;
+        memcpy(ray->eye,eye,sizeof(ray->eye));memcpy(ray->target,target,sizeof(ray->target));
+        ray->valid=1;ray->generation=scene_generation;
+        ray->wall=scene_trace(&bsp_scene,eye,target,&hit);
+    }else if(ray->revision==revision)return !ray->blocked;
+    ray->revision=revision;
+    ray->blocked=ray->wall || movers_block_sight(&campaign.movers,eye,target);
+    return !ray->blocked;
+}
+static int prop_in_sight(unsigned index,const ActorState *state,const ActorDef *actor){
+    if(clear_sight(&sight_rays[index][0],state->position))return 1;
+    if(actor->height<2)return 0;
     int32_t target[3];
     memcpy(target,state->position,sizeof(target));
-    if(!scene_trace(&bsp_scene,retail_camera.position,target,&hit) &&
-       !movers_trace_opaque(&campaign.movers,retail_camera.position,target,&hit,&blocking_actor))return 1;
-    if(actor->height<2)return 0;
     target[1]+=actor->height/2;
-    return !scene_trace(&bsp_scene,retail_camera.position,target,&hit) &&
-           !movers_trace_opaque(&campaign.movers,retail_camera.position,target,&hit,&blocking_actor);
+    return clear_sight(&sight_rays[index][1],target);
 }
 #include "visibility_budget.h"
+#ifdef HAVE_TEXTURES
+static uint32_t *cull_records;
+#endif
+static uint16_t *world_keys;
 static WorldCover covers[24];
 static unsigned cover_count;
 static void select_covers(unsigned count){
@@ -878,6 +900,9 @@ static void select_covers(unsigned count){
     if(!RENDER_CPU_CULL || !bsp_scene.bounds)return;
     for(unsigned n=0;n<count && n<500 && cover_count<24;n++){
         unsigned id=visible_triangles[n];
+        /* Only axis-aligned opaque rectangles large enough to hide a
+         * model need a camera-relative projection. */
+        if(world_keys && !(world_keys[id]&0x8000))continue;
         if(world_cover(&bsp_scene,id,retail_camera.position,covers+cover_count))cover_count++;
     }
 }
@@ -954,7 +979,7 @@ static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,u
         int rescued=0;
         if(RENDER_CPU_CULL && (grid_reject || !(prop_zones[i]&zones) ||
            !scene_model_visible(&bsp_scene,&retail_camera,s->position,extent,prop_zones[i]))){
-            if(!rescue || !prop_in_sight(s,&loaded_map.actors[instance->actor])){
+            if(!rescue || !prop_in_sight(i,s,&loaded_map.actors[instance->actor])){
                 if(grid_reject)prop_occlusion_culled++;else prop_portal_culled++;
                 continue;
             }
@@ -982,7 +1007,7 @@ static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,u
          * obscures their origin. Confirmed sightlines take precedence. */
         unsigned priority=focused || (central && pickup)?4:5;
         if(rescued || (depth>0 && (runner || focused || pickup || (retained[i] && central) ||
-           (in_range && (body || central || retained[i]))) && prop_in_sight(s,actor))){
+           (in_range && (body || central || retained[i]))) && prop_in_sight(i,s,actor))){
             if(runner)priority=0;
             else if(pickup && (central || in_range))priority=1;
             else if(central || (pickup && retained[i]) || (body && retained[i] && in_range))priority=2;
@@ -1952,27 +1977,48 @@ static volatile unsigned submitted_vertices,world_source_triangles,world_omitted
 static RENDER_HOT void mover_visibility(void) {
     int vertical_limit=scene_vertical_tangent();
     int32_t f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);
-    int depths[128];visible_mover_count=0;mover_points=0;mover_drawn=0;mover_omitted=0;
-    for(unsigned i=0;i<loaded_map.mover_count;i++) {
-        const SceneBounds *b=&campaign.movers.states[i].bounds;
-        int32_t center[3],extent[3];
-        for(int j=0;j<3;j++){center[j]=(b->low[j]+b->high[j])/2-retail_camera.position[j];extent[j]=(b->high[j]-b->low[j]+1)/2;}
-        int depth=0,side=0,vertical=0,rd=0,rs=0,ru=0;
-        for(int j=0;j<3;j++){depth+=f[j]*center[j];side+=r[j]*center[j];vertical+=u[j]*center[j];rd+=abs(f[j])*extent[j];rs+=abs(r[j])*extent[j];ru+=abs(u[j])*extent[j];}
-        if(RENDER_CPU_CULL && (depth+rd<bsp_scene.near_clip*4096 || depth-rd>bsp_scene.far_clip*4096 ||
-           (int64_t)(abs(side)-rs)*4096>(int64_t)(depth+rd)*3825 ||
-           (int64_t)(abs(vertical)-ru)*4096>(int64_t)(depth+rd)*vertical_limit))continue;
-        unsigned at=visible_mover_count++;
-        while(at && depths[at-1]>depth){depths[at]=depths[at-1];visible_movers[at]=visible_movers[at-1];at--;}
-        depths[at]=depth;visible_movers[at]=(uint16_t)i;
-    }
-    unsigned kept=0;
-    for(unsigned j=0;j<visible_mover_count;j++) {
-        MoverCost cost=mover_cost[visible_movers[j]];
-        unsigned count=cost.faces;
-        if(!count)continue;
-        if(mover_drawn+count>690){mover_omitted+=count;continue;}
-        mover_points+=cost.vertices;mover_drawn+=count;visible_movers[kept++]=visible_movers[j];
+    static struct {
+        unsigned valid,generation,revision,count,points,faces,omitted;
+        int near_clip,far_clip,vertical;
+        SceneCamera camera;
+        uint16_t ids[128];
+    } cache;
+    unsigned revision=movers_revision();
+    if(cache.valid && cache.generation==scene_generation && cache.revision==revision &&
+       cache.near_clip==bsp_scene.near_clip && cache.far_clip==bsp_scene.far_clip &&
+       cache.vertical==vertical_limit && !memcmp(&cache.camera,&retail_camera,sizeof(retail_camera))){
+        visible_mover_count=cache.count;mover_points=cache.points;
+        mover_drawn=cache.faces;mover_omitted=cache.omitted;
+        memcpy(visible_movers,cache.ids,cache.count*sizeof(*visible_movers));
+    }else{
+        int depths[128];visible_mover_count=0;mover_points=0;mover_drawn=0;mover_omitted=0;
+        for(unsigned i=0;i<loaded_map.mover_count;i++) {
+            const SceneBounds *b=&campaign.movers.states[i].bounds;
+            int32_t center[3],extent[3];
+            for(int j=0;j<3;j++){center[j]=(b->low[j]+b->high[j])/2-retail_camera.position[j];extent[j]=(b->high[j]-b->low[j]+1)/2;}
+            int depth=0,side=0,vertical=0,rd=0,rs=0,ru=0;
+            for(int j=0;j<3;j++){depth+=f[j]*center[j];side+=r[j]*center[j];vertical+=u[j]*center[j];rd+=abs(f[j])*extent[j];rs+=abs(r[j])*extent[j];ru+=abs(u[j])*extent[j];}
+            if(RENDER_CPU_CULL && (depth+rd<bsp_scene.near_clip*4096 || depth-rd>bsp_scene.far_clip*4096 ||
+               (int64_t)(abs(side)-rs)*4096>(int64_t)(depth+rd)*3825 ||
+               (int64_t)(abs(vertical)-ru)*4096>(int64_t)(depth+rd)*vertical_limit))continue;
+            unsigned at=visible_mover_count++;
+            while(at && depths[at-1]>depth){depths[at]=depths[at-1];visible_movers[at]=visible_movers[at-1];at--;}
+            depths[at]=depth;visible_movers[at]=(uint16_t)i;
+        }
+        unsigned kept=0;
+        for(unsigned j=0;j<visible_mover_count;j++) {
+            MoverCost cost=mover_cost[visible_movers[j]];
+            unsigned count=cost.faces;
+            if(!count)continue;
+            if(mover_drawn+count>690){mover_omitted+=count;continue;}
+            mover_points+=cost.vertices;mover_drawn+=count;visible_movers[kept++]=visible_movers[j];
+        }
+        visible_mover_count=kept;
+        cache.valid=1;cache.generation=scene_generation;cache.revision=revision;
+        cache.camera=retail_camera;cache.near_clip=bsp_scene.near_clip;
+        cache.far_clip=bsp_scene.far_clip;cache.vertical=vertical_limit;
+        cache.count=kept;cache.points=mover_points;cache.faces=mover_drawn;cache.omitted=mover_omitted;
+        memcpy(cache.ids,visible_movers,kept*sizeof(*visible_movers));
     }
     unsigned weapon_polygons=0,weapon_points=0;
 #ifdef HAVE_WEAPONS
@@ -1981,7 +2027,7 @@ static RENDER_HOT void mover_visibility(void) {
         weapon_points=weapon_cost(combat.weapon);
     }
 #endif
-    visible_mover_count=kept;
+
     /* The effect pass always reserves muzzle/reticle space. Give its unused
      * slots back to world and models on quiet frames. No simulation tick
      * occurs between this reservation and the effect/debris draw. */
@@ -2125,17 +2171,18 @@ static uint16_t *wide_links;
 static uint8_t sorted_links[SCENE_DRAW_LIMIT];
 #endif
 #if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS)
-/* Stable partition only dense views. Use the same scratch buffer as the
- * material sort. Never sacrifice a sampled face for an off-screen model. */
+/* Stable partition only dense views. Keep sorted_triangles intact for reuse.
+ * Never sacrifice a sampled face for an off-screen model. */
 static RENDER_HOT unsigned prioritize_world(unsigned count,const uint8_t *bits){
     if(!bits || count<500)return count;
+    static uint16_t partition[SCENE_DRAW_LIMIT];
     unsigned protected=0,spare=0;
     for(unsigned j=0;j<count;j++){
         unsigned i=visible_triangles[j];
         if(bits[520+(i>>3)]&(1u<<(i&7)))visible_triangles[protected++]=i;
-        else sorted_triangles[spare++]=i;
+        else partition[spare++]=i;
     }
-    memcpy(visible_triangles+protected,sorted_triangles,spare*sizeof(uint16_t));
+    memcpy(visible_triangles+protected,partition,spare*sizeof(uint16_t));
     return protected;
 }
 #endif
@@ -2143,6 +2190,10 @@ static RENDER_HOT unsigned prioritize_world(unsigned count,const uint8_t *bits){
  * rooms needs separate batches, including masked, panning and door faces. */
 enum { MATERIAL_BATCHES=GAME_TEXTURE_COUNT*8 };
 static uint16_t batch_indices[MATERIAL_BATCHES*2+1];
+static inline unsigned world_batch_key(unsigned i){
+    unsigned f=bsp_scene.flags[i];
+    return bsp_scene.materials[i]*8+((f>>5)&4)+((f>>1)&2)+((f>>4)&1);
+}
 static RENDER_HOT unsigned sort_world(unsigned count,uint16_t *offsets) {
     static uint16_t keys[SCENE_DRAW_LIMIT];
     unsigned size=MATERIAL_BATCHES;
@@ -2156,8 +2207,12 @@ static RENDER_HOT unsigned sort_world(unsigned count,uint16_t *offsets) {
     unsigned live[(MATERIAL_BATCHES*2+31)/32]={0};
     memset(offsets,0,size*sizeof(*offsets));
     for(unsigned j=0;j<count;j++){
-        unsigned i=visible_triangles[j],f=bsp_scene.flags[i];
-        unsigned key=bsp_scene.materials[i]*8+((f>>5)&4)+((f>>1)&2)+((f>>4)&1);
+        unsigned i=visible_triangles[j];
+#ifdef HAVE_VORTEX_PROPS
+        unsigned key=world_keys?world_keys[i]&0x7fff:world_batch_key(i);
+#else
+        unsigned key=world_batch_key(i);
+#endif
 #ifdef HAVE_CAMPAIGN
         if(shaft && shaft_face(shaft[i]))key+=MATERIAL_BATCHES;
 #endif
@@ -2207,12 +2262,40 @@ static inline uint32_t packed_uv(const int16_t *uv) {
 /* Index sparse fourth vertices by blocks of 16 primitives. A block has
  * at most 16 entries, so linear search is short and stays local. */
 static uint16_t quad_block[4096];
+typedef struct { uint32_t uv,xy;int16_t z;uint16_t tag; } FourthVertex;
+static FourthVertex fourth_cache[1024];
 static void index_quads(void) {
+    memset(fourth_cache,0,sizeof(fourth_cache));
     unsigned at=0;
     for(unsigned i=0;i<bsp_scene.triangle_count;i+=16){
         while(at<bsp_scene.quad_count && bsp_scene.quads[at].primitive<i)at++;
         quad_block[i>>4]=(uint16_t)at;
     }
+}
+/* The DS position and UV of a static fourth corner never change.
+ * Keep the full face tag, bypass for dynamic UVs and live light splits.
+ * The .uds limit of 65535 faces leaves tag zero for an empty slot. */
+static __attribute__((target("arm"),noinline)) void fill_fourth(unsigned id,FourthVertex *v){
+    const int16_t *p,*uv;
+    int16_t corner[5];
+    if(bsp_scene.flags[id]&32){
+        const SceneQuad *q=bsp_scene.quads+quad_block[id>>4];
+        while(q->primitive!=id)q++;
+        p=q->point;uv=q->uv;
+    }else{
+        scene_fourth(&bsp_scene,id,corner);
+        p=corner;uv=corner+3;
+    }
+    v->uv=(uint16_t)uv[0]|((uint32_t)(uint16_t)uv[1]<<16);
+    v->xy=(uint16_t)p[0]|((uint32_t)(uint16_t)p[1]<<16);
+    v->z=p[2];v->tag=(uint16_t)(id+1);
+}
+static inline __attribute__((always_inline)) void emit_fourth(unsigned id,int half){
+    FourthVertex *v=&fourth_cache[id&1023];
+    if(v->tag!=id+1)fill_fourth(id,v);
+    GFX_TEX_COORD=half?submit_half_uv(v->uv):v->uv;
+    GFX_VERTEX16=v->xy;
+    GFX_VERTEX16=v->z;
 }
 /* Small per-submission cache in ARM9 local RAM. Offset collisions only
  * evict a result, since the high half stores the entire corner tag. */
@@ -2247,18 +2330,7 @@ static inline __attribute__((always_inline)) unsigned draw_gradient(
         unsigned next=gradient_color(tags[3]);
         if(next!=last)glColor(next);
         last=next;
-        int16_t fourth[5];
-        if(bsp_scene.flags[i]&32){
-            const SceneQuad *q=bsp_scene.quads+quad_block[i>>4];
-            while(q->primitive!=i)q++;
-            p=q->point;uv=q->uv;
-        }else{
-            for(int j=0;j<3;j++)fourth[j]=p[j-9]-p[j-6]+p[j-3];
-            for(int j=0;j<2;j++)fourth[3+j]=uv[j-6]-uv[j-4]+uv[j-2];
-            p=fourth;uv=fourth+3;
-        }
-        glTexCoord2t16(half_uv?uv[0]/2:uv[0],half_uv?uv[1]/2:uv[1]);
-        glVertex3v16(p[0],p[1],p[2]);
+        emit_fourth(i,half_uv);
     }
     return last;
 }
@@ -2425,16 +2497,7 @@ static RENDER_HOT unsigned draw_world_strip(const uint16_t *order,unsigned *curs
                 if(color!=last){glColor(color);last=color;}
             }
             if(a==3){
-                if(bsp_scene.flags[id]&32){
-                    const SceneQuad *q=bsp_scene.quads+quad_block[id>>4];
-                    while(q->primitive!=id)q++;
-                    glTexCoord2t16(half?q->uv[0]/2:q->uv[0],half?q->uv[1]/2:q->uv[1]);
-                    glVertex3v16(q->point[0],q->point[1],q->point[2]);
-                }else{
-                    short u=tex[0]-tex[2]+tex[4],v=tex[1]-tex[3]+tex[5];
-                    glTexCoord2t16(half?u/2:u,half?v/2:v);
-                    glVertex3v16(xyz[0]-xyz[3]+xyz[6],xyz[1]-xyz[4]+xyz[7],xyz[2]-xyz[5]+xyz[8]);
-                }
+                emit_fourth(id,half);
             }else{
                 const short *p=xyz+3*a,*uv=tex+2*a;
                 GFX_TEX_COORD=half?submit_half_uv(packed_uv(uv)):packed_uv(uv);
@@ -2508,18 +2571,12 @@ static inline __attribute__((always_inline)) void draw_textured_world_faces(
         }
         if(quads){
 #ifdef HAVE_CAMPAIGN
-            if(bsp_scene.flags[i]&32){
-                /* map_file validates one matching record for every flag. */
-                const SceneQuad *q=bsp_scene.quads+quad_block[i>>4];
-                while(q->primitive!=i)q++;
-                glTexCoord2t16(half_uv?q->uv[0]/2:q->uv[0],half_uv?q->uv[1]/2:q->uv[1]);
-                glVertex3v16(q->point[0],q->point[1],q->point[2]);
-                continue;
-            }
-#endif
+            emit_fourth(i,half_uv);
+#else
             int16_t fourth[5];scene_fourth(&bsp_scene,i,fourth);
             glTexCoord2t16(half_uv?fourth[3]/2:fourth[3],half_uv?fourth[4]/2:fourth[4]);
             glVertex3v16(fourth[0],fourth[1],fourth[2]);
+#endif
         }
     }
 }
@@ -2570,7 +2627,11 @@ static void bsp_view(void) {
 #endif
     mover_visibility();
     if(last_draw_limit!=bsp_scene.draw_limit || last_vertex_limit!=bsp_scene.draw_vertex_limit){
-        visibility_valid=0;last_draw_limit=bsp_scene.draw_limit;last_vertex_limit=bsp_scene.draw_vertex_limit;
+        /* A complete list that still fits needs no traversal on an FX
+         * reservation change. Always retry an incomplete list. */
+        if(cached_stats.omitted || cached_stats.drawn>bsp_scene.draw_limit ||
+           cached_stats.vertices>bsp_scene.draw_vertex_limit)visibility_valid=0;
+        last_draw_limit=bsp_scene.draw_limit;last_vertex_limit=bsp_scene.draw_vertex_limit;
     }
     if (last_generation!=scene_generation) { visibility_valid=0;last_generation=scene_generation; }
 #endif
@@ -2581,8 +2642,8 @@ static void bsp_view(void) {
         bsp_scene.node_mask=grid_mask(&grid,retail_camera.position);
 #endif
 #if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS) && defined(HAVE_TEXTURES)
-        cached_stats=scene_occluded(&bsp_scene,&retail_camera,visible_triangles,
-            bsp_scene.node_mask?bsp_scene.node_mask+520:NULL,alpha_material);
+        cached_stats=scene_occluded_packed(&bsp_scene,&retail_camera,visible_triangles,
+            bsp_scene.node_mask?bsp_scene.node_mask+520:NULL,alpha_material,cull_records);
 #else
         cached_stats=scene_visible(&bsp_scene,&retail_camera,visible_triangles);
 #endif
@@ -2686,7 +2747,18 @@ static void bsp_view(void) {
     static unsigned active_batches;
     _Static_assert(MATERIAL_BATCHES*2<=UINT16_MAX,"Material table too large");
     if (textures_ready) {
-        if (visibility_changed) active_batches=sort_world(stats.drawn,offsets);
+        /* Small changes of pose often produce exactly the same ordered
+         * list. Reuse its buckets and strip links only on a full match. */
+        static uint16_t prior_order[SCENE_DRAW_LIMIT];
+        static unsigned prior_count,prior_generation;
+        static int prior_shaft;
+        int shaft=fog_zone==FOG_SHAFT;
+        if(prior_generation!=scene_generation || prior_shaft!=shaft || prior_count!=stats.drawn ||
+           (visibility_changed && memcmp(prior_order,visible_triangles,stats.drawn*sizeof(*prior_order)))){
+            memcpy(prior_order,visible_triangles,stats.drawn*sizeof(*prior_order));
+            prior_count=stats.drawn;prior_generation=scene_generation;prior_shaft=shaft;
+            active_batches=sort_world(stats.drawn,offsets);
+        }
         batch_count=active_batches;
         draw_order=sorted_triangles;
         glEnable(GL_TEXTURE_2D);
@@ -2708,6 +2780,9 @@ static void bsp_view(void) {
 #if defined(HAVE_CAMPAIGN) && defined(HAVE_TEXTURES)
     world_saved=0;
 #endif
+#ifdef HAVE_TEXTURES
+    int previous_binding=-1;
+#endif
     for (unsigned slot=0;slot<batch_count;slot++) {
         unsigned batch_end=offsets[1];
         unsigned key=slot,world_fog=0;
@@ -2725,12 +2800,17 @@ static void bsp_view(void) {
             if(batch/8==MAT_LAMPS)glow_materials|=1;
             if(batch/8==MAT_ARC)glow_materials|=2;
 #endif
-            bind_map(game_texture_for(batch/8),batch&2);
-            texture_binds++;
+            /* Triangle and quad buckets share texture state. Detail
+             * batches issue their own binds, so invalidate after those. */
+            int binding=(int)(batch&~1u);
+            if(binding!=previous_binding){
+                bind_map(game_texture_for(batch/8),batch&2);
+                previous_binding=binding;texture_binds++;
+            }
         }
 #endif
 #ifdef HAVE_SURFACE_DETAIL
-        if(!(batch&4) && ((!current_map && detail_door_material[batch/8]) || world_pan_materials[batch/8])){detail_world_draw(world_fog,batch,draw_order,offsets[key],batch_end);continue;}
+        if(!(batch&4) && ((!current_map && detail_door_material[batch/8]) || world_pan_materials[batch/8])){previous_binding=-1;detail_world_draw(world_fog,batch,draw_order,offsets[key],batch_end);continue;}
 #endif
         unsigned first=draw_order[offsets[key]];
         glPolyFmt(world_fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(bsp_scene.flags[first]&8 ? 1+bsp_scene.materials[first]%15 : 0));
@@ -2982,6 +3062,10 @@ int menu_save(unsigned slot){
 static int open_campaign_map(int index) {
     flash_reset(&flashes,NULL);
 #ifdef HAVE_TEXTURES
+#ifdef HAVE_VORTEX_PROPS
+    free(cull_records);cull_records=NULL;
+    free(world_keys);world_keys=NULL;
+#endif
     free(world_links);world_links=NULL;
     free(wide_links);wide_links=NULL;
 #endif
@@ -3020,6 +3104,30 @@ static int open_campaign_map(int index) {
     index_movers();
 #ifdef HAVE_TEXTURES
     index_quads();index_world_links();
+#ifdef HAVE_VORTEX_PROPS
+    /* Bound the acceleration tables to the Vortex-sized working set.
+     * Both lookups have exact fallbacks for large maps or low memory. */
+    if(bsp_scene.triangle_count<=16384){
+        unsigned n=bsp_scene.triangle_count;
+        cull_records=malloc(n*sizeof(*cull_records));
+        if(!scene_pack_culling(&bsp_scene,cull_records)){
+            free(cull_records);cull_records=NULL;
+        }
+        world_keys=malloc(n*sizeof(*world_keys));
+        if(world_keys)for(unsigned i=0;i<n;i++){
+            unsigned key=world_batch_key(i);
+            /* The two edges of an eligible cover must each span at
+             * least 128 units plus the eight-unit inset at both ends. */
+            if((bsp_scene.flags[i]&~128u)==16){
+                const int16_t *p=bsp_scene.triangles[i];
+                unsigned spans=0;
+                for(int k=0;k<3;k++)spans+=abs(p[k]-p[k+6])>=144;
+                if(spans>=2)key|=0x8000;
+            }
+            world_keys[i]=(uint16_t)key;
+        }
+    }
+#endif
 #endif
     return 1;
 }
@@ -3332,7 +3440,10 @@ int main(void) {
     unsigned last_simulation_vblank=vblank_counter;
     reset_fps();
     while (1) {
-        swiWaitForVBlank();
+        /* A long submission can cross one or more refreshes. Consume
+         * elapsed ticks immediately instead of idling until another IRQ.
+         * The render_interval check below still limits presentation. */
+        if(vblank_counter==last_simulation_vblank)swiWaitForVBlank();
         unsigned now=vblank_counter,simulation_ticks=now-last_simulation_vblank;
         last_simulation_vblank=now;
         if (!simulation_ticks) simulation_ticks=1;
