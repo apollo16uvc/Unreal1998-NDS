@@ -5,7 +5,15 @@
 #include "combat.h"
 #include "item_amounts.h"
 #include "movers.h"
-enum { CUE_IMPACT, CUE_PAIN, CUE_DEATH, CUE_GIB, CUE_WATER_IN, CUE_WATER_OUT, CUE_FLARE, CUE_FLARE_END, CUE_ALERT, CUE_ACTOR };
+enum { CUE_IMPACT, CUE_PAIN, CUE_DEATH, CUE_GIB, CUE_WATER_IN, CUE_WATER_OUT, CUE_FLARE, CUE_FLARE_END, CUE_ALERT, CUE_ACTOR, CUE_NY };
+enum { NY_ORDER=1, NY_NODE, NY_FACTORY, NY_BIRD, NY_RABBIT, NY_THROW, NY_BODY, NY_SCHOOL, NY_SWARM };
+enum { ACTOR_BIRD=55, ACTOR_RABBIT, ACTOR_THROW, ACTOR_FLYING_BODY, ACTOR_SCHOOL, ACTOR_SWARM };
+enum { NY_IDLE, NY_MOVE, NY_DEAD, NY_ATTACK, NY_WINDUP,
+       NY_PATROL, NY_PAUSE, NY_ALARM, NY_ALARM_WAIT, NY_MELEE, NY_RECOVER,
+       NY_DORMANT, NY_SPAWNING, NY_DODGE, NY_DROP, NY_HUNT };
+#define NY_ROCKET (1u<<30)
+#define NY_STING (1u<<29)
+static inline int ny_pawn(unsigned type){return type>=ACTOR_BRUTE && type<=ACTOR_NALI;}
 enum { SKAARJ_DUCT_WAIT=3, SKAARJ_DUCT_GLIMPSE=4 };
 enum { ROLE_NONE, ROLE_BODY, ROLE_FLARE };
 enum { FX_BLAST_ALT=100, FX_BLAST_CHILD, FX_BLACK_SMOKE, FX_SMOKE_ALT, FX_RING };
@@ -53,6 +61,7 @@ typedef struct {
     unsigned impact_cursor;
     unsigned skill;
 
+    unsigned flock_count;
 } Campaign;
 unsigned campaign_zone(const Scene *scene,const int32_t point[3]);
 void campaign_toggle_item(Campaign *c,unsigned item);
@@ -61,6 +70,8 @@ int campaign_init(Campaign *c,const MapFile *map,int translator_owned);
 void campaign_release(Campaign *c);
 void campaign_tick(Campaign *c,Player *player,Combat *combat,SceneCamera *camera);
 const char *campaign_string(const Campaign *c,int offset);
+void nyleve_prepare(MapFile *map);
+void nyleve_skill(Campaign *c);
 void campaign_event(Campaign *c,unsigned event,int untrigger);
 void campaign_muzzle(const Campaign *c,const SceneCamera *camera,int32_t origin[3]);
 void campaign_shot(Campaign *c,Combat *combat,int damage);

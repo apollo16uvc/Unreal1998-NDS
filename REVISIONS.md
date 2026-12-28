@@ -1,4 +1,10 @@
-# Unreal DS revision 85
+# Unreal DS revision 95
+
+Run `python3 rebuild.py 95 --inputs inputs.zip`. [Draw distance and atmospheric fog tests](verification/distance95/RESULTS.md) cover all four presets in melonDS.
+
+The updates since R85 include expanded NyLeve gameplay, higher resolution textures, [improved world visibility](verification/nyleve93/RESULTS.md) and [128×128 NyLeve sky layers](verification/nyleve94/RESULTS.md).
+
+## Revision 85
 
 Place the shared `inputs.zip` beside `rebuild.py` and run `python3 rebuild.py 85 --inputs inputs.zip`.
 Add `--native` for the pinned local SDK. See [R85 performance comparison](verification/performance85/RESULTS.md).

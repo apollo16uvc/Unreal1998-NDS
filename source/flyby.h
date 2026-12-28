@@ -130,7 +130,7 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
                 if(mode!=4)*dst++=0x41;
                 mode=quad+2*strip;
                 *dst++=0x4029;
-                *dst++=POLY_CULL_NONE|POLY_ALPHA(31)|POLY_ID(1+q->left%32);
+                *dst++=POLY_FOG|POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_ID(1+q->left%32);
                 *dst++=mode;
             }else if(strip || mode!=quad){
                 if(mode!=4)*dst++=0x41;
@@ -169,7 +169,7 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
             *dst++=0x41;
             if((format&31)==10){
                 *dst++=0x29;
-                *dst++=POLY_CULL_NONE|POLY_ALPHA(31);
+                *dst++=POLY_FOG|POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31);
             }
         }
     }
@@ -178,6 +178,19 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
     DC_FlushRange(list->list,(dst-list->list)*4);
     list->mask=window;
     q->run=NULL;
+}
+static int flight_range=-1;
+static void flight_distance_fog(int range,int step){
+    if(flight_range==range)return;
+    flight_range=range;
+    unsigned horizon=step?128*4096/step:46000;
+    glFogColor(8,10,14,31);
+    unsigned shift=range_shift(range),spacing=1024u>>shift;
+    glFogShift(shift);
+    glFogOffset(32768-32*spacing);
+    for(unsigned i=0;i<32;i++)
+        glFogDensity(i,range_density(range,64,horizon,step*4,spacing,i));
+    glEnable(GL_FOG);
 }
 static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,unsigned elapsed,int sample){
     unsigned frame=(elapsed/2)%intro->frames;
@@ -192,8 +205,9 @@ static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,uns
         q->lists[q->active].mask=0;
         q->active^=1;
     }
-    // DS Q20.12 perspective. Horizontal FOV 90 degrees, near 1/64, far 32.
-    static const m4x4 projection={{4096,0,0,0, 0,5461,0,0, 0,0,-4100,-4096, 0,0,-128,0}};
+    int step=castle_step(menu_settings.distance);
+    flight_distance_fog(menu_settings.distance,step);
+    m4x4 projection={{4096,0,0,0, 0,5461,0,0, 0,0,-4096-step,-4096, 0,0,-128,0}};
     glMatrixMode(GL_PROJECTION);
     glLoadMatrix4x4(&projection);
     glMatrixMode(GL_MODELVIEW);
@@ -209,7 +223,7 @@ static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,uns
     }
     for(unsigned i=0;i<12;i++)view.m[i]=pose[i];
     glLoadMatrix4x3(&view);
-    glPolyFmt(POLY_CULL_NONE|POLY_ALPHA(31));
+    glPolyFmt(POLY_FOG|POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31));
     CastleList *active=&q->lists[q->active];
     int large=torch_wave(&q->torch,0),small=torch_wave(&q->torch,1);
     if(active->patches && (active->wave[0]!=large || active->wave[1]!=small)){
@@ -234,11 +248,11 @@ static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,uns
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     unsigned tick=elapsed/2+1;
-    torch_halos(&q->torch,pose,frame,q->halo_tick!=tick);
+    torch_halos(&q->torch,pose,frame,q->halo_tick!=tick,step);
     q->halo_tick=tick;
     GFX_PAL_FORMAT=INTRO_PAL;
     GFX_TEX_FORMAT=INTRO_TEX|(5u<<20)|(3u<<23)|(4u<<26)|BIT(29);
-    glPolyFmt(POLY_CULL_NONE|POLY_ALPHA(31)|POLY_ID(61));
+    glPolyFmt(POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_ID(61));
     glColor(RGB15(31,31,31));
     glBegin(GL_QUADS);
     glTexCoord2t16(0,0);glVertex3v16(-4096,-1707,-4090);

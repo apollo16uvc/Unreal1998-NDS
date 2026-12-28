@@ -33,9 +33,10 @@ void campaign_damage(Campaign *c,Player *p,int damage) {
     if(p->health<0)p->health=0;
 }
 static int player_blocker(const ActorDef *actor) {
-    return actor->type==ACTOR_SKAARJ || (actor->type==ACTOR_BLOCK_ALL && actor->data[0]);
+    return actor->type==ACTOR_SKAARJ || ny_pawn(actor->type) || (actor->type==ACTOR_BLOCK_ALL && actor->data[0]);
 }
 static int needs_tick(unsigned type) {
+    if(ny_pawn(type) || type==ACTOR_BIRD || type==ACTOR_RABBIT || type==ACTOR_FLYING_BODY || type==ACTOR_SCHOOL || type==ACTOR_SWARM)return 1;
     switch (type) {
         case ACTOR_SKAARJ: case ACTOR_EARTHQUAKE: case ACTOR_EXPLOSION:
         case ACTOR_GLASS: case ACTOR_SMOKE: case ACTOR_FACTORY: case ACTOR_DYNAMIC_SOUND:
@@ -54,7 +55,7 @@ int campaign_open(void *context,const int32_t point[3],const int32_t extent[3]) 
     for (unsigned slot=0;slot<c->blocker_count;slot++) {
         unsigned i=c->blockers[slot];
         const ActorDef *a=&c->map->actors[i];
-        int npc=a->type==ACTOR_SKAARJ && !c->states[i].used && c->states[i].health>0;
+        int npc=(a->type==ACTOR_SKAARJ || ny_pawn(a->type)) && !c->states[i].used && c->states[i].health>0;
         if((!npc && (a->type!=ACTOR_BLOCK_ALL || !a->data[0])) || !c->states[i].enabled)continue;
         const int32_t *position=npc ? c->states[i].position : NULL;
         int64_t dx=point[0]-(position?position[0]:a->position[0]),dz=point[2]-(position?position[2]:a->position[2]),r=a->radius+(extent[0]>extent[2]?extent[0]:extent[2]);
@@ -101,6 +102,73 @@ static unsigned actor_role(const char *name) {
         return ROLE_BODY;
     return ROLE_NONE;
 }
+/* The packed NyLeve file used a single pawn cylinder. Its owned actor
+ * chunk is writable until campaign_init publishes it to the simulation.
+ * Preserve the level's individual LesserBrute health overrides. */
+void nyleve_prepare(MapFile *map){
+    if(!map->allocation || map->unit_scale_q16!=56129)return;
+    static const uint8_t defaults[][3]={
+        {42,42,0}, {28,36,50}, {27,12,78}, {24,48,40}
+    };
+    for(unsigned i=0;i<map->actor_count;i++){
+        ActorDef *a=(ActorDef *)map->actors+i;
+        if(!ny_pawn(a->type) || a->radius!=34 || a->height!=34)continue;
+        const uint8_t *d=defaults[a->type-ACTOR_BRUTE];
+        a->radius=(d[0]*map->unit_scale_q16+32768)>>16;
+        a->height=(d[1]*map->unit_scale_q16+32768)>>16;
+        if(d[2])a->data[0]=d[2];
+        a->data[3]=((a->type==ACTOR_TENTACLE?1000:1500)*map->unit_scale_q16+32768)>>16;
+    }
+    /* Slots are resolved at bake time. Validate the map before assigning
+     * orders. Spare actor data words hold immutable script operands. */
+    if(map->actor_count!=946 || map->actors[763].export_index!=4484)return;
+    static const int16_t orders[][10]={
+#include "../prebuilt/nyleve_orders.h"
+    };
+    unsigned members=0;
+    for(unsigned i=0;i<sizeof(orders)/sizeof(*orders);i++){
+        const int16_t *r=orders[i];
+        ActorDef *a=(ActorDef *)map->actors+r[0];
+        if(a->export_index!=r[1])continue;
+        if(r[2]==NY_FACTORY){
+            const ActorDef *prototype=map->actors+r[6];
+            a->type=prototype->type;
+            a->data[0]=prototype->data[0];a->data[3]=prototype->data[3];
+            a->data[14]=a->event;a->event=0;
+        }
+        if(r[2]==NY_BIRD)a->type=ACTOR_BIRD;
+        if(r[2]==NY_RABBIT)a->type=ACTOR_RABBIT;
+        if(r[2]==NY_THROW)a->type=ACTOR_THROW;
+        if(r[2]==NY_BODY)a->type=ACTOR_FLYING_BODY;
+        for(int k=0;k<7;k++)a->data[7+k]=r[3+k];
+        if(r[2]==NY_SCHOOL || r[2]==NY_SWARM){
+            a->type=r[2]==NY_SCHOOL?ACTOR_SCHOOL:ACTOR_SWARM;
+            a->data[11]=members;members+=a->data[7];
+        }
+        a->data[15]=r[2];
+    }
+    /* Capacity is one for each factory. Reuse its saved actor state and
+     * the prototype mesh, with a separate dormant phase before spawn. */
+    for(unsigned i=0;i<map->actor_count;i++){
+        ActorDef *a=(ActorDef *)map->actors+i;
+        if(ny_pawn(a->type) && a->data[15]==NY_FACTORY){
+            const ActorDef *p=map->actors+a->data[10];
+            a->radius=p->radius;a->height=p->height;
+        }
+    }
+}
+/* UDS contains the original medium preset. Override only authored
+ * difficulty exclusions on a fresh spawn, never an in-progress save. */
+void nyleve_skill(Campaign *c){
+    static const uint16_t masks[][3]={
+#include "../prebuilt/nyleve_skill.h"
+    };
+    for(unsigned j=0;j<sizeof(masks)/sizeof(*masks);j++){
+        unsigned i=masks[j][0];
+        if(i>=c->map->actor_count || c->map->actors[i].export_index!=masks[j][1])continue;
+        c->states[i].enabled=(masks[j][2]>>(c->skill&3))&1;
+    }
+}
 int campaign_init(Campaign *c,const MapFile *map,int translator_owned) {
     *c=(Campaign){.map=map,.has_translator=translator_owned,.random=1,.skill=1};
     if (!movers_init(&c->movers,map)) return 0;
@@ -108,16 +176,17 @@ int campaign_init(Campaign *c,const MapFile *map,int translator_owned) {
     unsigned blockers=0,ticking=0,touching=0;
     for (unsigned i=0;i<map->actor_count;i++) {
         const ActorDef *actor=&map->actors[i];
+        if(actor->type==ACTOR_SCHOOL || actor->type==ACTOR_SWARM)c->flock_count+=actor->data[7];
         blockers+=player_blocker(actor);
         ticking+=needs_tick(actor->type);
         if (!actor->type) c->role[i]=actor_role(campaign_string(c,actor->data[0]));
         touching+=needs_touch(actor->type) || c->role[i]>=ROLE_FLARE;
     }
     /* Store three ordered lists after the actor states in the same allocation. */
-    size_t bytes=map->actor_count*sizeof(*c->states)+(blockers+ticking+touching)*sizeof(uint16_t);
+    size_t bytes=(map->actor_count+c->flock_count)*sizeof(*c->states)+(blockers+ticking+touching)*sizeof(uint16_t);
     c->states=calloc(1,bytes);
     if (!c->states) { movers_release(&c->movers);return 0; }
-    c->blockers=(uint16_t *)(c->states+map->actor_count);
+    c->blockers=(uint16_t *)(c->states+map->actor_count+c->flock_count);
     c->tick_actors=c->blockers+blockers;
     c->touch_actors=c->tick_actors+ticking;
     for (unsigned i=0;i<map->actor_count;i++) {
@@ -128,6 +197,15 @@ int campaign_init(Campaign *c,const MapFile *map,int translator_owned) {
         if(a->type==ACTOR_TRANSLATOR && translator_owned)s->used=1;
         for(int j=0;j<3;j++)s->position[j]=a->position[j];
         s->health=a->type>=50 ? a->data[0] : 0;s->yaw=a->type>=50 ? a->data[6] : 0;
+        if(ny_pawn(a->type)){
+            if(a->data[15]==NY_FACTORY){s->phase=NY_DORMANT;s->health=0;s->used=1;}
+            else if(a->data[7]){s->phase=NY_PATROL;s->last_sound=a->data[7];}
+        }
+        if(a->type==ACTOR_SCHOOL || a->type==ACTOR_SWARM)s->health=0;
+        if(a->type==ACTOR_BIRD || a->type==ACTOR_RABBIT){
+            s->yaw=(i*8731)&32767;s->health=0;
+            if(a->type==ACTOR_BIRD && a->data[7])s->phase=NY_DORMANT;
+        }
         if (!a->type && !strcmp(campaign_string(c,a->data[0]),"WaterZone")) {
             unsigned zone=campaign_zone(&map->scene,s->position);
             if (zone && zone<64) c->water_zones|=UINT64_C(1)<<zone;
@@ -301,11 +379,13 @@ static void chair_slump(Campaign *c,unsigned actor) {
     s->phase=1;s->timer=c->ticks;
     campaign_sound(c,actor,(unsigned)c->map->actors[actor].data[0],0);
 }
+static int ny_signal(Campaign *c,unsigned i);
 static void dispatch(Campaign *c,PendingEvent event,Player *p) {
     c->event_count++;
     for (unsigned i=0;i<c->map->actor_count;i++) {
         const ActorDef *a=&c->map->actors[i];ActorState *s=&c->states[i];
         if (a->tag!=event.event) continue;
+        if(!event.untrigger && a->type>=ACTOR_BRUTE && ny_signal(c,i))continue;
         if(a->type==ACTOR_CHAIR && !event.untrigger)chair_slump(c,i);
         else if (a->type==ACTOR_MOVER) movers_trigger(&c->movers,i,event.untrigger);
         else if (a->type==ACTOR_DISPATCHER && !event.untrigger) {
@@ -384,6 +464,7 @@ static int pickup(Campaign *c,const ActorDef *a,Player *p,Combat *b) {
     default:return 0;
     }
 }
+#include "nyleve_pawns.h"
 void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
     c->pickup_sound=0;c->dead=p->health<=0;
     if (camera->paused) return;
@@ -432,6 +513,11 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
     for (unsigned slot=0;slot<c->tick_actor_count;slot++) {
         unsigned i=c->tick_actors[slot];
         const ActorDef *a=&c->map->actors[i];ActorState *s=&c->states[i];
+        if(a->type==ACTOR_SCHOOL || a->type==ACTOR_SWARM){ny_school(c,i,p);continue;}
+        if(ny_pawn(a->type)){ny_think(c,i,p,camera);continue;}
+        if(a->type==ACTOR_BIRD || a->type==ACTOR_RABBIT || a->type==ACTOR_FLYING_BODY){
+            ny_living(c,i,p);continue;
+        }
         if(a->type==ACTOR_SKAARJ && !s->used && s->enabled && s->health>0) {
             int duct=s->phase==SKAARJ_DUCT_WAIT;
             int exited=c->duct_exit && c->duct_exit->used;
@@ -623,7 +709,7 @@ static int campaign_trace(Campaign *c,const int32_t from[3],const int32_t to[3],
     if(movers_trace(&c->movers,from,to,&candidate,&mover_actor) && candidate.fraction<best){*hit=candidate;best=hit->fraction;*actor=(int)mover_actor;}
     for(unsigned i=0;i<c->map->actor_count;i++) {
         const ActorDef *a=&c->map->actors[i];const ActorState *s=&c->states[i];
-        if(!s->enabled || s->used || !(c->role[i]==ROLE_BODY || a->type==ACTOR_SKAARJ || a->type==ACTOR_CHAIR || (a->type==ACTOR_GLASS && !a->data[4]) || (a->type==ACTOR_TRIGGER && a->data[0]==4) || (a->type==ACTOR_EXPLOSION && !a->data[4])))continue;
+        if(!s->enabled || s->used || !(c->role[i]==ROLE_BODY || ny_pawn(a->type) || a->type==ACTOR_SKAARJ || a->type==ACTOR_CHAIR || (a->type==ACTOR_GLASS && !a->data[4]) || (a->type==ACTOR_TRIGGER && a->data[0]==4) || (a->type==ACTOR_EXPLOSION && !a->data[4])))continue;
         int reject=0;
         for(int j=0;j<3;j++){int radius=j==1 ? a->height : a->radius;if((from[j]<s->position[j]-radius && to[j]<s->position[j]-radius)||(from[j]>s->position[j]+radius && to[j]>s->position[j]+radius))reject=1;}
         if(reject)continue;
@@ -642,26 +728,45 @@ static int campaign_trace(Campaign *c,const int32_t from[3],const int32_t to[3],
             for(int j=0;j<3;j++){hit->position[j]=from[j]+(int32_t)((int64_t)(to[j]-from[j])*fraction/65536);hit->normal[j]=0;}
         }
     }
+    for(unsigned j=0;j<c->flock_count;j++){
+        const ActorState *s=c->states+c->map->actor_count+j;
+        if(!s->enabled || s->used)continue;
+        ActorDef small={.radius=8,.height=6};unsigned fraction;
+        if(cylinder_fraction(&small,s,from,to,&fraction) && fraction<best){
+            best=fraction;*actor=(int)(c->map->actor_count+32+j);hit->fraction=fraction;
+            for(int k=0;k<3;k++){hit->position[k]=from[k]+(int32_t)((int64_t)(to[k]-from[k])*fraction/65536);hit->normal[k]=0;}
+        }
+    }
     return best<=65536;
 }
 static void damage_actor(Campaign *c,unsigned actor,unsigned damage,const int32_t at[3]) {
     if(actor>=c->map->actor_count) {
         unsigned slot=actor-c->map->actor_count;
+        if(slot>=32 && slot-32<c->flock_count){
+            ActorState *member=c->states+c->map->actor_count+slot-32;
+            if(member->enabled && (member->health-=(int)damage)<=0){
+                member->used=1;c->states[member->last_sound].health|=1<<member->touched;
+            }
+        }
         if(slot<32 && c->debris[slot].kind==5 && c->debris[slot].life)c->debris[slot].life=1;
         return;
     }
     const ActorDef *a=&c->map->actors[actor];ActorState *s=&c->states[actor];
     if(a->type==ACTOR_MOVER){if(a->data[4] && damage>=(unsigned)a->data[5])movers_trigger(&c->movers,actor,0);}
     else if(a->type==ACTOR_CHAIR && !s->phase)chair_slump(c,actor);
-    else if(c->role[actor]==ROLE_BODY || a->type==ACTOR_CHAIR || a->type==ACTOR_SKAARJ) {
+    else if(c->role[actor]==ROLE_BODY || a->type==ACTOR_CHAIR || ny_pawn(a->type) || a->type==ACTOR_SKAARJ) {
         CampaignDebris *blood=new_debris(c,actor);
         if (blood) {
             *blood=(CampaignDebris){.kind=4,.mesh=13,.texture=5,.life=12,.size=64,.owner=actor};
             for(int j=0;j<3;j++) blood->position[j]=at[j]*65536;
         }
-        if (a->type==ACTOR_SKAARJ && s->health>0) {
+        if ((a->type==ACTOR_SKAARJ || ny_pawn(a->type)) && s->health>0) {
             s->health-=(int)(damage*(11-c->skill)/10);
-            position_cue(c,s->health>0?CUE_PAIN:CUE_DEATH,0,at);
+            if(ny_pawn(a->type)){
+                ny_voice(c,a->type,s->health>0?1:2,at);
+                if(s->health>0 && a->type!=ACTOR_NALI)ny_alert(c,actor);
+            }
+            else position_cue(c,s->health>0?CUE_PAIN:CUE_DEATH,0,at);
             if (s->health<=0) {s->phase=2;s->timer=c->ticks;s->health=0;campaign_event(c,a->event,0);}
         } else if ((s->health-=(int)damage)<=-40) {
             s->used=1;
@@ -695,6 +800,7 @@ static void projectile_tick(Campaign *c,Player *p) {
         bolt->life--;int32_t from[3],to[3];
         for(int j=0;j<3;j++){from[j]=bolt->position[j]/65536;to[j]=(bolt->position[j]+bolt->velocity[j])/65536;}
         SceneHit hit;int actor;
+        if(bolt->charged&(NY_STING|NY_ROCKET)){ny_enemy_shot(c,p,bolt,from,to);continue;}
         if(campaign_trace(c,from,to,&hit,&actor)) {
             ImpactLight *light=&c->impacts[c->impact_cursor++&3];
             light->born=c->ticks;light->active=1;light->stage=(bolt->charged>>1)&7;
@@ -707,7 +813,7 @@ static void projectile_tick(Campaign *c,Player *p) {
                 for(int j=0;j<3;j++){int64_t delta=p->position[j]/65536-hit.position[j];d+=delta*delta;}
                 int32_t target[3];for(int j=0;j<3;j++)target[j]=p->position[j]/65536;SceneHit cover;
                 if(d<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,target,&cover))campaign_damage(c,p,(int)(bolt->damage*(1-sqrt((double)d)/radius))/(c->skill==0?4:c->skill==1?2:1));
-                for(unsigned a=0;a<c->map->actor_count;a++)if(c->map->actors[a].type==ACTOR_SKAARJ && !c->states[a].used) {
+                for(unsigned a=0;a<c->map->actor_count;a++)if((c->map->actors[a].type==ACTOR_SKAARJ || ny_pawn(c->map->actors[a].type)) && c->states[a].enabled && !c->states[a].used) {
                     int64_t distance=0;for(int j=0;j<3;j++){int64_t delta=c->states[a].position[j]-hit.position[j];distance+=delta*delta;}
                     if(distance<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,c->states[a].position,&cover))damage_actor(c,a,(unsigned)(bolt->damage*(1-sqrt((double)distance)/radius)),c->states[a].position);
                 }

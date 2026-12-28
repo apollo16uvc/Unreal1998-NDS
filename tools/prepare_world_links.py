@@ -11,9 +11,9 @@ if bake:
 for name in ('vortex','nyleve'):
     if len(sys.argv)>1 and not bake and name!=sys.argv[1]:continue
     geometry=maps/(name+'.uds')
-    lighting=maps/(name+'.lit') if name=='vortex' else None
+    lighting=maps/(name+'.lit')
     target=maps/(name+'.links')
-    cache=Path('prebuilt')/(name+'78.links')
+    cache=Path('prebuilt')/(name+('86.links' if name=='nyleve' else '78.links'))
     digest=hashlib.sha256(geometry.read_bytes())
     if lighting:digest.update(lighting.read_bytes())
     digest.update(Path('source/world_strips.h').read_bytes())

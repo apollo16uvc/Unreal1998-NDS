@@ -193,7 +193,7 @@ static void draw_touch(Screen *v,const MenuState *s){
             if(s->occupied[i])snprintf(line,sizeof(line),"%s %u HP",info->map?"NyLeve":"Vortex",info->health);
             label(v,127,y+6,line,selected==i);
         }else if((value=menu_choice(&menu_settings,a))){
-            static const char *range[]={"Short","Medium","Full"};
+            static const char *range[RANGE_COUNT]={"Short","Medium","Far","Unlimited"};
             static const char *sight[]={"Classic","Dot","Cross","Ring","Off"};
             const char *text=a==STATS?(*value?"Stats":"Items"):a==DISTANCE?range[*value]:
                 a==SIGHT?sight[*value]:*value?"On":"Off";
@@ -370,6 +370,7 @@ int game_menu(int playing,unsigned *target_map){
     if(fly){
         BG_PALETTE[0]=0;
         glClearColor(0,0,0,31);
+        flight_range=-1;
         vramSetBankC(VRAM_C_LCD);
         vramSetBankE(VRAM_E_LCD);
         memcpy(fly->saved_tex,tex,sizeof(fly->saved_tex));
@@ -500,6 +501,7 @@ int game_menu(int playing,unsigned *target_map){
                 storm_tick(&fly->storm,elapsed,intro->view[(elapsed/2)%intro->frames].matrix,pal,palette_bank,menu_settings.sound);
 #ifdef HAVE_AUDIO
                 ambience_tick(intro->view[(elapsed/2)%intro->frames].matrix);
+                calls_tick(((last-start)/2)%intro->frames,(elapsed/2)%intro->frames);
 #endif
                 fly->queue.flash=fly->storm.level;
                 water_tick(&fly->water,elapsed,VRAM_D,world_bank,pal,palette_bank,previous_light,fly->storm.level);
@@ -611,6 +613,7 @@ int game_menu(int playing,unsigned *target_map){
         if(fly->storm.loaded)mmUnloadEffect(SFX_THUNDER);
 #endif
         storm_glow.power=0;
+        glDisable(GL_FOG);
         GFX_CLEAR_COLOR=clear;
         glMatrixMode(GL_PROJECTION);glPopMatrix(1);
         glMatrixMode(GL_MODELVIEW);glPopMatrix(1);

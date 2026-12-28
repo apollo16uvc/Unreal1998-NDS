@@ -1,0 +1,27 @@
+NyLeve moving 13617 14466 frames submitted 425 seconds 14.19 fps 29.95
+lowest HUD reading 29.4 min free KiB 740.5
+diagnostic_hw_polygons 1513
+diagnostic_hw_vertices 3382
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 0
+skip_prop 0
+visible_prop_count 9
+NyLeve outdoors 13913 14465 frames submitted 276 seconds 9.23 fps 29.91
+lowest HUD reading 29.9 min free KiB 740.5
+diagnostic_hw_polygons 1513
+diagnostic_hw_vertices 3382
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 0
+skip_prop 0
+visible_prop_count 9
+NyLeve including idle 13572 15041 frames submitted 734 seconds 24.55 fps 29.89
+lowest HUD reading 29.4 min free KiB 699.7
+diagnostic_hw_polygons 1513
+diagnostic_hw_vertices 3382
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 0
+skip_prop 0
+visible_prop_count 9

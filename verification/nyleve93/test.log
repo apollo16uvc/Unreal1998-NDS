@@ -1,0 +1,11 @@
+PASS late surfaces, both limits, no grid, unique IDs and accounting
+PASS full triangle and quad buffers, extra primitive rejected, per-pass reservations
+PASS subtree, protected budget, alpha, boundary, near clearance
+PASS: original BSP half-space rules, sphere radius, wall stop, pause, frustum and far plane
+PASS conservative portals build/campaign/vortex/Vortex2.uds: 480 poses, 480 zone reductions, 3335 rejected candidates independently BSP-occluded
+Zone fingerprint: bccc2d7e38b805ff
+PASS conservative portals build/campaign/nyleve/NyLeve.uds: 240 poses, 240 zone reductions, 68 rejected candidates independently BSP-occluded
+Zone fingerprint: 0a481c42752f01cf
+PASS renderer option culling=1: visibility gates, intrinsic invisible materials and hardware submission caps
+PASS build/nitrofs/maps/vortex.uds identical ordered face lists and budgets at 1447 poses
+PASS build/nitrofs/maps/nyleve.uds identical ordered face lists and budgets at 1200 poses

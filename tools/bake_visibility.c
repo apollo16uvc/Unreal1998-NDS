@@ -1,4 +1,4 @@
-/* Host-only Vortex visibility bake. Rasterize the static, opaque shell into
+/* Host-only campaign visibility bake. Rasterize the static, opaque shell into
  * six depth faces. Union samples from overlapping cells, then promote each
  * visible triangle to its whole spatial leaf. Movers never occlude the bake. */
 #include "map_file.h"
@@ -6,10 +6,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#ifndef NYLEVE
 #include "vortex_props.h"
 _Static_assert(PROP_INSTANCE_COUNT<=64,"increase actor mask size");
 
 enum { SIDE=80, STEP=1024, SUB=3, RANGE=9600, MAX_NODES=4096, BYTES=MAX_NODES/8+8+2048 };
+#else
+#include "../prebuilt/nyleve_models.h"
+enum { NY_MASK=256 };
+_Static_assert(NY_COUNT<=(512-NY_MASK)*8,"increase NyLeve actor mask size");
+enum { SIDE=96, STEP=2048, SUB=3, RANGE=27000, MAX_NODES=4096, BYTES=MAX_NODES/8+8+2048 };
+#endif
 typedef struct {float x,y,z;} Point;
 static Scene *scene;
 static unsigned char masks[32][32][32][BYTES], present[32][32][32];
@@ -67,11 +74,17 @@ static void visit(unsigned id,unsigned char *bits){
     }
     if(distance>RANGE*RANGE)return;
     if(!t->count){visit(t->first,bits);visit(t->right,bits);return;}
-    if(distance<1300*1300)bits[id>>3]|=1<<(id&7);
+    if(distance<(STEP==1024?1300*1300:STEP*STEP*2))bits[id>>3]|=1<<(id&7);
     for(unsigned i=t->first;i<t->first+t->count;i++){
         unsigned flags=scene->flags[i];
         if(flags&2)continue;
+#ifdef NYLEVE
+        unsigned mat=scene->materials[i];
+        if(mat==3 || scene->triangle_zones[i][1]==16 || scene->triangle_zones[i][1]==17)continue;
+        if(mat==50 || (flags&12)){
+#else
         if(flags&4){
+#endif
             bits[id>>3]|=1<<(id&7);
             bits[520+(i>>3)]|=1<<(i&7);
             continue;
@@ -122,6 +135,18 @@ int main(int argc,char **argv){
     static MapFile m={0};
     if(argc!=3 || !map_file_load(&m,argv[1]))return 1;
     scene=&m.scene;
+#ifdef NYLEVE
+    /* NyLeve has 2047 nodes. The unused half of the 4096-node
+     * bitset holds its model bits without increasing cartridge reads. */
+    unsigned short models[NY_COUNT][12];
+    FILE *models_file=fopen("build/nitrofs/maps/nyleve.models","rb");
+    if(!models_file || scene->tree_count>NY_MASK*8 ||
+       fseek(models_file,NY_SKINS*1536,SEEK_SET) ||
+       fread(models,sizeof(models[0]),NY_COUNT,models_file)!=NY_COUNT)return 5;
+    fclose(models_file);
+    for(unsigned i=0;i<NY_COUNT;i++)if(models[i][4]>=m.actor_count ||
+        m.actors[models[i][4]].export_index!=models[i][5])return 5;
+#endif
     if(scene->tree_count>MAX_NODES || scene->triangle_count>16384)return 2;
     int limit[3],base[3],samples=0;
     for(int i=0;i<3;i++){
@@ -138,12 +163,18 @@ int main(int argc,char **argv){
         for(int i=0;i<6;i++)for(int j=0;j<SIDE*SIDE;j++)if(owner[i][j]){
             int k=owner[i][j]-1;bits[520+(k>>3)]|=1<<(k&7);
         }
+#ifndef NYLEVE
         for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++){
             const PropInstance *p=&prop_instances[i];
             if(p->actor>=m.actor_count)return 5;
             if(potentially_visible(m.actors+p->actor,prop_meshes[p->mesh].radius+40))
                 bits[512+(i>>3)]|=1<<(i&7);
         }
+#else
+        for(unsigned i=0;i<NY_COUNT;i++)
+            if(potentially_visible(m.actors+models[i][4],models[i][11]+12))
+                bits[NY_MASK+(i>>3)]|=1<<(i&7);
+#endif
         samples++;
         for(int i=x/SUB-(x%SUB==0);i<=x/SUB;i++)for(int j=y/SUB-(y%SUB==0);j<=y/SUB;j++)
         for(int k=z/SUB-(z%SUB==0);k<=z/SUB;k++){
@@ -154,6 +185,9 @@ int main(int argc,char **argv){
     }
     FILE *f=fopen(argv[2],"wb");if(!f)return 4;
     int header[]={0x33535650,scene->triangle_count,scene->tree_count,base[0],base[1],base[2],limit[0],limit[1],limit[2]};
+#ifdef NYLEVE
+    header[0]=0x34535650;
+#endif
     fwrite(header,sizeof(header),1,f);
     unsigned short directory[32768];int n=0,count=0;
     for(int x=0;x<limit[0];x++)for(int y=0;y<limit[1];y++)for(int z=0;z<limit[2];z++)

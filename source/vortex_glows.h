@@ -5,13 +5,14 @@
 typedef struct { uint16_t slot,export_id,color;uint8_t radius,mask; } CoronaDef;
 typedef struct { int16_t p[3];uint16_t radius; } LampDef;
 #include "../prebuilt/vortex_glows.h"
+#include "../prebuilt/nyleve_glows.h"
 #include "vortex_glow_trace.h"
-enum { CORONA_COUNT=sizeof(corona_defs)/sizeof(*corona_defs),
+enum { NY_CORONAS=sizeof(ny_coronas)/sizeof(*ny_coronas), CORONA_COUNT=sizeof(corona_defs)/sizeof(*corona_defs),
        LAMP_COUNT=sizeof(lamp_defs)/sizeof(*lamp_defs), GLOW_LIMIT=12,
        MAT_LAMPS=42, MAT_ARC=FLASH_ARC_MATERIAL };
 static int glow_textures[2];
 static unsigned glow_last_tick;
-static uint8_t corona_fade[CORONA_COUNT],lamp_fade[LAMP_COUNT];
+static uint8_t corona_fade[NY_CORONAS>CORONA_COUNT?NY_CORONAS:CORONA_COUNT],lamp_fade[LAMP_COUNT];
 /* Capturable in emulator checks without adding another diagnostics page. */
 static volatile unsigned glow_mask,glow_lamps,glow_arcs;
 static void glow_init(void){
@@ -50,7 +51,7 @@ static void glow_front(int32_t point[3],int depth,int offset){
 }
 static int glow_clear(const int32_t point[3],int owner){
     SceneHit hit;unsigned actor;
-    if(!glow_world_clear(&bsp_scene,retail_camera.position,point))return 0;
+    if(current_map?scene_trace(&bsp_scene,retail_camera.position,point,&hit):!glow_world_clear(&bsp_scene,retail_camera.position,point))return 0;
     return !movers_trace_opaque(&campaign.movers,retail_camera.position,point,&hit,&actor)
         || (int)actor==owner;
 }
@@ -137,8 +138,10 @@ static void glow_arc(GlowView *view,const int16_t *a,const int16_t *b,int owner)
 }
 static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
     glow_mask=glow_lamps=glow_arcs=0;
-    if(current_map || !glow_textures[0] || !glow_textures[1])return;
-    if(campaign.ticks<glow_last_tick){
+    if(!glow_textures[0] || !glow_textures[1])return;
+    static unsigned generation;
+    if(generation!=scene_generation || campaign.ticks<glow_last_tick){
+        generation=scene_generation;
         memset(corona_fade,0,sizeof(corona_fade));
         memset(lamp_fade,0,sizeof(lamp_fade));
     }
@@ -152,8 +155,8 @@ static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
     while(view.remaining && (geometry+fx_polygons+view.remaining>SCENE_DRAW_LIMIT ||
           vertices+fx_vertices+4*view.remaining>SCENE_VERTEX_LIMIT ||
           fx_polygons+view.remaining>56 || fx_vertices+4*view.remaining>224))view.remaining--;
-    for(unsigned i=0;i<CORONA_COUNT;i++){
-        const CoronaDef *def=corona_defs+i;
+    for(unsigned i=0;i<(current_map?NY_CORONAS:CORONA_COUNT);i++){
+        const CoronaDef *def=(current_map?ny_coronas:corona_defs)+i;
         if(def->slot>=loaded_map.actor_count)continue;
         const ActorDef *light=loaded_map.actors+def->slot;
         if(light->export_index!=def->export_id)continue;
@@ -162,7 +165,7 @@ static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
         int level=corona_fade[i];
         /* Test the visible face of recessed fixtures instead of tracing
          * into the mounting surface. Depth still clips the billboard. */
-        if(depth)glow_front(p,depth,12);
+        if(depth)glow_front(p,depth,current_map?3:12);
         int clear=depth && glow_clear(p,-1);
         corona_fade[i]=level=glow_level(level,clear,delta,20);
         if(!depth || !view.remaining || !level)continue;
@@ -173,6 +176,7 @@ static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
         glow_draw(&view,p,depth,(depth-12)*def->radius/137,def->mask,alpha,def->color,!clear);
         glow_mask|=1u<<i;
     }
+    if(current_map)return;
     for(unsigned j=0;j<visible_mover_count && view.remaining;j++){
         const MoverDef *m=&loaded_map.movers[visible_movers[j]];
         if(m->count<2 || loaded_map.mover_triangles[m->first].material!=MAT_ARC)continue;

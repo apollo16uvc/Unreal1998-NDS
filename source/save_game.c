@@ -121,7 +121,7 @@ int storage_init(MenuSettings *v){
         memcpy(&decoded,data,r.bytes);
         MenuSettings *x=&decoded;
         if((unsigned)x->sensitivity<=8 && (unsigned)x->music<=8 && (unsigned)x->sound<=8 &&
-           (unsigned)x->brightness<=8 && (unsigned)x->distance<3 && (unsigned)x->skill<4 &&
+           (unsigned)x->brightness<=8 && (unsigned)x->distance<RANGE_COUNT && (unsigned)x->skill<4 &&
            (unsigned)x->crosshair<5 && (unsigned)(x->inverted|x->bob|x->stats|x->fps_cap|x->reverb|x->flyby_stats|x->muted)<=1)
             *v=*x;
         free(data);
@@ -204,6 +204,18 @@ int save_restore(const Snapshot *s,Campaign *c,Player *p,Combat *b,SceneCamera *
     memcpy(c->impacts,s->impacts,sizeof(s->impacts));
     c->cue_count=c->sound_count=0;c->pickup_sound=c->impact_sound=c->show_message=0;
     memcpy(c->states,s->states,s->actors*sizeof(ActorState));
+    if(c->flock_count){
+        memset(c->states+s->actors,0,c->flock_count*sizeof(ActorState));
+        /* Pre-R87 slots contain unused class records in place of scripts. */
+        for(unsigned i=0;i<s->actors;i++){
+            const ActorDef *a=c->map->actors+i;
+            ActorState *state=c->states+i;
+            if(a->type==ACTOR_BIRD && a->data[7] && !state->phase && !state->used)state->phase=NY_DORMANT;
+            if(ny_pawn(a->type) && a->data[15]==NY_FACTORY && !state->phase && !state->health && !state->used){
+                state->phase=NY_DORMANT;state->used=1;
+            }
+        }
+    }
     if(s->movers)memcpy(c->movers.states,s->states+s->actors,s->movers*sizeof(MoverState));
     movers_rebuild(&c->movers);
     return 1;

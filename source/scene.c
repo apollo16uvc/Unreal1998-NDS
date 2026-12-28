@@ -495,10 +495,71 @@ SceneStats scene_occluded(const Scene *s,const SceneCamera *c,uint16_t out[SCENE
                           const uint8_t *protected_bits,const uint8_t *alpha){
     return scene_occluded_packed(s,c,out,protected_bits,alpha,NULL);
 }
+/* A locally near-first tree walk can visit a distant branch before the
+ * wall right beside the eye. Only on overflow, rank the complete candidate
+ * set. Bitsets keep IDs in mesh order within a band for strip submission. */
+enum { RANK_IDS=16384, RANK_WORDS=RANK_IDS/32, RANK_BANDS=6 };
+static uint32_t ranked[RANK_BANDS][RANK_WORDS];
+static inline void rank_face(const Scene *s,const int32_t eye[3],const uint8_t *sampled,unsigned id){
+    unsigned d=scene_box_distance(s->bounds+id,eye);
+    unsigned band=0;
+    if(d>=SCENE_NEAR_BAND/2){
+        band=1;
+        if(!sampled || !(sampled[id>>3]&(1u<<(id&7)))){
+            band+=d/SCENE_NEAR_BAND;
+            if(band>=RANK_BANDS)band=RANK_BANDS-1;
+        }
+    }
+    ranked[band][id>>5]|=0x80000000u>>(id&31);
+}
+
+#ifdef __NDS__
+__attribute__((target("arm")))
+#endif
+static __attribute__((noinline)) void resolve_budget(const Scene *s,const SceneCamera *c,
+        const uint8_t *sampled,uint16_t *out,SceneStats *stats,unsigned limit,unsigned vertex_limit,
+        const unsigned *walls,unsigned wall_count){
+    for(unsigned i=0;i<stats->drawn;i++)rank_face(s,c->position,sampled,out[i]);
+    stats->omitted+=stats->drawn;
+    stats->omitted_source_triangles+=stats->source_triangles;
+    stats->drawn=stats->vertices=stats->source_triangles=0;
+    /* Occlusion proofs remain valid only if these rectangles are drawn.
+     * Each was accepted within the initial budget and costs one quad. */
+    for(unsigned i=0;i<wall_count;i++){
+        unsigned id=walls[i],mask=0x80000000u>>(id&31);
+        for(unsigned b=0;b<RANK_BANDS;b++)ranked[b][id>>5]&=~mask;
+        out[stats->drawn++]=(uint16_t)id;
+        stats->vertices+=4;
+    }
+    unsigned words=(s->triangle_count+31)>>5;
+    stats->protected_count=wall_count;
+    for(unsigned b=0;b<RANK_BANDS;b++){
+        for(unsigned j=0;j<words;j++){
+            unsigned bits=ranked[b][j];
+            while(bits){
+                unsigned bit=__builtin_clz(bits),id=32*j+bit;
+                bits^=0x80000000u>>bit;
+                unsigned n=3+!!(s->flags[id]&16);
+                if(stats->drawn>=limit || stats->vertices+3>vertex_limit)goto full;
+                if(stats->vertices+n>vertex_limit)continue;
+                out[stats->drawn++]=(uint16_t)id;
+                stats->vertices+=n;
+                if(b<2)stats->protected_count++;
+            }
+        }
+    }
+full:
+    stats->source_triangles=stats->vertices-2*stats->drawn;
+    stats->omitted-=stats->drawn;
+    stats->omitted_source_triangles-=stats->source_triangles;
+}
+
 SCENE_HOT SceneStats scene_occluded_packed(const Scene *s,const SceneCamera *c,uint16_t out[SCENE_DRAW_LIMIT],
                                     const uint8_t *protected_bits,const uint8_t *alpha,const uint32_t *records){
     if(!RENDER_CPU_CULL)records=NULL;
     WorldOcclusion oc={0};
+    unsigned walls_used[WORLD_WALLS];
+    int rankable=s->bounds && s->flags && s->triangle_count<=RANK_IDS;
     if(!facing_faces || facing_faces!=s->faces ||
        abs(c->position[0]-facing_origin[0])>16 ||
        abs(c->position[1]-facing_origin[1])>16 ||
@@ -629,6 +690,7 @@ SCENE_HOT SceneStats scene_occluded_packed(const Scene *s,const SceneCamera *c,u
                     if(enabled && oc.count<WORLD_WALLS && stats.drawn<500 && (flags&16) &&
                        (!protected_bits || (protected_bits[i>>3]&(1u<<(i&7)))) &&
                        !alpha[s->materials[i]]){
+                        walls_used[oc.count]=i;
                         add_wall(&oc,s,c,i,f);
                         active=(1u<<oc.count)-1;
                     }
@@ -636,11 +698,19 @@ SCENE_HOT SceneStats scene_occluded_packed(const Scene *s,const SceneCamera *c,u
                     stats.vertices+=vertices;
                     stats.source_triangles+=vertices-2;
                 }
-                else {stats.omitted++;stats.omitted_source_triangles+=vertices-2;}
+                else {
+                    if(rankable){
+                        if(!stats.omitted)memset(ranked,0,sizeof(ranked));
+                        rank_face(s,c->position,protected_bits,i);
+                    }
+                    stats.omitted++;stats.omitted_source_triangles+=vertices-2;
+                }
                 hidden_face: ;
             }
         }
         hidden_node: ;
     }
+    if(stats.omitted && rankable)
+        resolve_budget(s,c,protected_bits,out,&stats,limit,vertex_limit,walls_used,oc.count);
     return stats;
 }

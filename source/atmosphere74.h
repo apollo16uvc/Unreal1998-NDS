@@ -72,8 +72,10 @@ static void flight_fog(const m4x3 *view){
 
 #ifdef HAVE_AUDIO
 typedef struct {mm_sfxhand handle;int loaded,volume,pan;} FlightVoice;
+#include "flight_calls.h"
 static FlightVoice ambience[3];
 static void ambience_start(void){
+    calls_start();
     for(int i=0;i<3;i++)
         ambience[i]=(FlightVoice){.loaded=!mmLoadEffect(flight_sounds[i]),.pan=128};
 }
@@ -116,6 +118,7 @@ static void ambience_tick(const s16 *m){
     }
 }
 static void ambience_stop(void){
+    calls_stop();
     for(int i=0;i<3;i++)if(ambience[i].handle)mmEffectCancel(ambience[i].handle);
     swiWaitForVBlank();
     for(int i=0;i<3;i++)if(ambience[i].loaded)mmUnloadEffect(flight_sounds[i]);

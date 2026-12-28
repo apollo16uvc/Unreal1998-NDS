@@ -27,7 +27,7 @@ static int torch_wave(const TorchState *s,int i){
     static const s8 wave[16]={2,4,1,-1,0,3,2,-2,-4,-1,2,1,-2,0,-1,1};
     return wave[s->phase[i]&15];
 }
-static void torch_halos(TorchState *s,const s16 *m,unsigned frame,int advance){
+static void torch_halos(TorchState *s,const s16 *m,unsigned frame,int advance,int depth_step){
     // Occlusion follows the offline camera ray. Fade over several updates
     // instead of cutting the billboard against the edge of a wall.
     GFX_TEX_FORMAT=(SKY_TEX+SKY_TEXTURE_BYTES/8)|(3u<<20)|(3u<<23)|(6u<<26);
@@ -41,7 +41,7 @@ static void torch_halos(TorchState *s,const s16 *m,unsigned frame,int advance){
         for(int j=0;j<3;j++)
             q[j]=m[j+9]+((m[j]*p[0]+m[j+3]*p[1]+m[j+6]*p[2])>>12);
         int z=-q[2];
-        if(z<64 || abs(q[0])>2*z || abs(q[1])>2*z)continue;
+        if(z<64 || z*depth_step>=128*4096 || abs(q[0])>2*z || abs(q[1])>2*z)continue;
         int x=4096*q[0]/z,y=5461*q[1]/z;
         int r=p[3]*32+((int)p[3]*32768)/(z+1024);
         int amp=torch_wave(s,i>=2);

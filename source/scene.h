@@ -85,7 +85,22 @@ static inline void scene_fourth(const Scene *s,unsigned index,int16_t out[5]) {
     for(int j=0;j<2;j++)out[3+j]=s->uv ? (int16_t)(s->uv[index][j]-s->uv[index][2+j]+s->uv[index][4+j]) : 0;
 }
 typedef struct { int32_t position[3]; int yaw, pitch, paused; } SceneCamera;
-typedef struct { unsigned drawn, omitted, visited,vertices,source_triangles,omitted_source_triangles;uint64_t zones; } SceneStats;
+/* Distance to the closest point of the box, so large floors crossing
+ * the eye take precedence even when their centres are far away. */
+static inline unsigned scene_box_distance(const SceneBounds *b,const int32_t eye[3]){
+    unsigned distance=0;
+    for(int k=0;k<3;k++){
+        int d=b->low[k]-eye[k],e=eye[k]-b->high[k];
+        distance+=d>0?d:e>0?e:0;
+    }
+    return distance;
+}
+enum { SCENE_NEAR_BAND=1024 };
+typedef struct {
+    unsigned drawn,omitted,visited,vertices,source_triangles,omitted_source_triangles;
+    uint64_t zones;
+    unsigned protected_count; /* Prefix retained when models borrow world slots. */
+} SceneStats;
 typedef struct { int32_t position[3],normal[3]; unsigned fraction; } SceneHit;
 
 void scene_reset(const Scene *s, SceneCamera *camera);

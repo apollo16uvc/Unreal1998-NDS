@@ -25,7 +25,7 @@ static const MenuPage pages[PAGES]={
     [VIDEO]={"VIDEO",4,{
         {"BRIGHTNESS","Adjust the brightness of the game view.",BRIGHT},
         {"FPS CAP","Limit play and flyby to 30 FPS. Off allows up to 60 FPS.",FPS_CAP},
-        {"DRAW DISTANCE","Choose how far you see in the campaign.",DISTANCE},
+        {"DRAW DISTANCE","Set draw distance and fog for the flyby and both maps.",DISTANCE},
         {"CROSSHAIR","Choose your weapon sight.",SIGHT}}},
     [AUDIO]={"AUDIO",3,{
         {"MUSIC VOLUME","Adjust music volume.",MUSIC},
@@ -105,7 +105,7 @@ static inline int menu_act(MenuState *s,MenuSettings *v,int dx){
     }
     value=menu_choice(v,a);
     if(value){
-        int n=a==DISTANCE?3:a==SIGHT?5:2;
+        int n=a==DISTANCE?RANGE_COUNT:a==SIGHT?5:2;
         *value=(*value+n+(dx?dx:1))%n;
         return 0;
     }

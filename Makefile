@@ -44,7 +44,7 @@ SFX_HEADER := $(patsubst build/%,build/sfx8/%,$(wildcard build/actor_sound_ids.h
 $(SFX_FILES) $(SFX_HEADER) &: tools/prepare_sfx.py prebuilt/monster_alert.wav $(wildcard prebuilt/female/*.wav) $(wildcard build/audio/*.wav build/actor_sound_ids.h)
 	python3 tools/prepare_sfx.py
 # Append UI samples to preserve the numbering of existing campaign effects.
-MENU_SOUNDS := prebuilt/menu_move.wav prebuilt/menu_enter.wav prebuilt/thunder.wav prebuilt/flight_mflare2.wav prebuilt/flight_swmp10.wav prebuilt/flight_wind01.wav
+MENU_SOUNDS := prebuilt/menu_move.wav prebuilt/menu_enter.wav prebuilt/thunder.wav prebuilt/flight_mflare2.wav prebuilt/flight_swmp10.wav prebuilt/flight_wind01.wav $(sort $(wildcard prebuilt/nyleve/*.wav)) prebuilt/flight_call2b.wav prebuilt/flight_cough1n.wav
 build/game_menu.o: build/audio/soundbank.h source/menu_state.h
 build/main.o build/game_menu.o build/save_game.o: source/game_menu.h source/save_game.h source/campaign.h
 build/unreal_hud.o build/game_menu.o: source/sights.h source/unreal_hud.h source/game_menu.h
@@ -77,11 +77,32 @@ build/nitrofs/maps/vortex.pvs: build/nitrofs/maps/vortex.uds build/vortex_props.
 	python3 tools/prepare_visibility.py
 build/main.o: source/vortex_lighting.h source/mover_strips.h source/world_strips.h source/visibility_budget.h
 build/nitrofs/maps/vortex.lit: build/nitrofs/maps/vortex.uds prebuilt/vortex.lit.gz tools/prepare_lighting.py
-	python3 tools/prepare_lighting.py
-build/nitrofs/maps/vortex.links: build/nitrofs/maps/vortex.lit
-build/nitrofs/maps/%.links: build/nitrofs/maps/%.uds prebuilt/%78.links source/world_strips.h tools/prepare_world_links.py
+	python3 tools/prepare_lighting.py $@
+build/nitrofs/maps/nyleve.lit build/nitrofs/maps/nyleve.pvs: build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
+	python3 tools/prepare_lighting.py $@
+build/campaign.o: source/nyleve_pawns.h source/nyleve_orders.h prebuilt/nyleve_paths.h prebuilt/nyleve_orders.h prebuilt/nyleve_skill.h
+build/nitrofs/maps/nyleve.sky: prebuilt/nyleve.sky.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
+	python3 tools/prepare_lighting.py $@
+build/nitrofs/maps/nyleve.fx: prebuilt/nyleve.fx.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
+	python3 tools/prepare_lighting.py $@
+build/main.o: source/nyleve_fx.h source/nyleve_sky.h source/nyleve_models.h prebuilt/nyleve_models.h prebuilt/nyleve_glows.h prebuilt/nyleve_trim.h
+build/nitrofs/maps/nyleve.models: prebuilt/nyleve.models.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
+	python3 tools/prepare_lighting.py $@
+build/nitrofs/maps/nyleve.pvs: prebuilt/nyleve.pvs.gz
+build/nitrofs/maps/nyleve.lit: prebuilt/nyleve.lit.gz
+build/nitrofs/maps/nyleve.links: build/nitrofs/maps/nyleve.lit prebuilt/nyleve86.links
+build/nitrofs/maps/vortex.links: build/nitrofs/maps/vortex.lit prebuilt/vortex78.links
+build/nitrofs/maps/%.links: build/nitrofs/maps/%.uds source/world_strips.h tools/prepare_world_links.py
 	python3 tools/prepare_world_links.py $*
-NITRO_DEPS := build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
+build/nitrofs/weapons/weapon64.bin: prebuilt/weapon64.bin
+	mkdir -p $(@D)
+	cp $< $@
+VX64 := $(addprefix build/nitrofs/textures/,vortex64.bin props64.bin doors64.bin)
+$(VX64): build/nitrofs/textures/%: prebuilt/%
+	mkdir -p $(@D)
+	cp $< $@
+build/main.o: source/vortex64.h prebuilt/doors64.h
+NITRO_DEPS := $(VX64) build/nitrofs/weapons/weapon64.bin build/nitrofs/maps/nyleve.sky build/nitrofs/maps/nyleve.fx build/nitrofs/maps/nyleve.models build/nitrofs/maps/nyleve.pvs build/nitrofs/maps/nyleve.lit build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
 endif
 ifneq ($(wildcard build/vortex_props.h),)
 CFLAGS_ARM += -DHAVE_VORTEX_PROPS

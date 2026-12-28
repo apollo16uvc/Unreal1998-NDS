@@ -1,0 +1,672 @@
+{
+  "texture_size": 32,
+  "door_textures": 55,
+  "weapon_textures": 11,
+  "world_faces": 138,
+  "mover_faces": 24,
+  "weapon_faces": 292,
+  "geometry_added": 0,
+  "texture_bytes": 67584,
+  "patches": [
+    {
+      "parent": 1,
+      "bounds": [
+        32,
+        4,
+        24,
+        4
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        24,
+        8
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        12,
+        20
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        0,
+        32
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        0,
+        32
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        8,
+        0,
+        32
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        24,
+        4
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 67,
+      "bounds": [
+        0,
+        32,
+        0,
+        4
+      ],
+      "reference": "PlayrShp.Door.vDoor2"
+    },
+    {
+      "parent": 67,
+      "bounds": [
+        0,
+        32,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.vDoor2"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        0,
+        32
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        8,
+        0,
+        20
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        16,
+        16
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        0,
+        4
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        20,
+        12
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        16,
+        16
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        24,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        28,
+        4
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        0,
+        8
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        4,
+        8,
+        28,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        8,
+        4,
+        20,
+        12
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        0,
+        4,
+        28,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        0,
+        4,
+        20,
+        12
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        4,
+        8,
+        24,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        0,
+        4,
+        24,
+        8
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        4,
+        4,
+        24,
+        8
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        0,
+        4,
+        24,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        4,
+        8,
+        20,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        0,
+        12,
+        20,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        4,
+        4,
+        20,
+        12
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        0,
+        8,
+        28,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        32,
+        8,
+        24,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 9,
+      "bounds": [
+        4,
+        4,
+        28,
+        4
+      ],
+      "reference": "PlayrShp.Base.Fibrg_30"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        8,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        8,
+        0,
+        8
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        28,
+        4,
+        24,
+        8
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        24,
+        4,
+        24,
+        8
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        24,
+        4,
+        20,
+        12
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        24,
+        4,
+        20,
+        8
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        4,
+        16,
+        16
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        20,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        20,
+        4,
+        16
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        24,
+        12,
+        20
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        24,
+        28,
+        4
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        24,
+        20,
+        12
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        4,
+        24,
+        16,
+        16
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        0,
+        24
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        8,
+        0,
+        12
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        0,
+        28
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        0,
+        20
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        24,
+        8,
+        0,
+        4
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        16,
+        8
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 1,
+      "bounds": [
+        0,
+        4,
+        0,
+        24
+      ],
+      "reference": "PlayrShp.Door.VDoor"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        8,
+        20,
+        4,
+        28
+      ],
+      "reference": "PlayrShp.Door.Vdoor1a"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        8,
+        16,
+        8,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        0,
+        16,
+        0,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        0,
+        16,
+        16,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        0,
+        16,
+        8,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        0,
+        32,
+        0,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        16,
+        16,
+        0,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        16,
+        16,
+        8,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        0,
+        32,
+        8,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        16,
+        16,
+        16,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        8,
+        16,
+        16,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    },
+    {
+      "parent": 0,
+      "bounds": [
+        0,
+        32,
+        16,
+        16
+      ],
+      "reference": "UnrealI.Skins.DPistol1"
+    }
+  ]
+}

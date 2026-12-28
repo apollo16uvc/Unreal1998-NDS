@@ -5,7 +5,7 @@ import argparse,json,pathlib,re,struct,hashlib
 from export_bsp import properties,Reader
 from game_assets import Package,AssetLibrary
 from mesh_assets import mesh,point,rotate,reduce_mesh
-p=argparse.ArgumentParser();p.add_argument('map',type=pathlib.Path);p.add_argument('packages',type=pathlib.Path);p.add_argument('source',type=pathlib.Path);p.add_argument('--benchmark-lod',action='store_true');p.add_argument('--out',type=pathlib.Path,default=pathlib.Path('build'));a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
+p=argparse.ArgumentParser();p.add_argument('--skins64',action='store_true');p.add_argument('--nyleve',action='store_true');p.add_argument('map',type=pathlib.Path);p.add_argument('packages',type=pathlib.Path);p.add_argument('source',type=pathlib.Path);p.add_argument('--benchmark-lod',action='store_true');p.add_argument('--out',type=pathlib.Path,default=pathlib.Path('build'));a=p.parse_args();a.out.mkdir(parents=True,exist_ok=True)
 classes={}
 for folder in ['Engine','Unreal']:
  for path in (a.source/'Source'/folder/'Classes').iterdir():
@@ -31,7 +31,7 @@ def weapon_class(cls):
   seen.add(cls);cls=classes[cls][0]
  return False
 def objname(value):return value.strip().split("'")[-2].split('.')[-1] if "'" in value else value.split('.')[-1]
-package=Package(a.map);library=AssetLibrary(a.packages);unreal=library.package('UnrealI');report=json.load(open('build/campaign/vortex/bsp_report.json'));unit=report['unit_scale_q16']/65536
+package=Package(a.map);library=AssetLibrary(a.packages);unreal=library.package('UnrealI');report=json.load(open('build/campaign/nyleve/bsp_report.json' if a.nyleve else 'build/campaign/vortex/bsp_report.json'));unit=report['unit_scale_q16']/65536
 actors=[]
 for i,obj in enumerate(package.exports,1):
  if obj['cls']>=0:continue
@@ -41,7 +41,7 @@ textures=[];texture_keys={};geometries={};meshes=[];instances=[];failures=[];mat
 def texture(ref,owner,masked=False):
  components=owner.reference(ref);key=('.'.join(components).lower(),masked)
  if key not in texture_keys:
-  t=owner.texture(ref,masked=masked) if ref>0 else library.texture(components,masked=masked)
+  t=owner.texture(ref,64 if a.nyleve or a.skins64 else TEXTURE_SIZE,masked=masked) if ref>0 else library.texture(components,64 if a.nyleve or a.skins64 else TEXTURE_SIZE,masked=masked)
   if 'animation_pixels' in t:
    from ds_texture import translucent_set
    frames,pal=translucent_set([t|dict(pixels=f) for f in t['animation_pixels']])
@@ -55,7 +55,9 @@ def find(name):
  try:return unreal.find([name])
  except ValueError:return next(i+1 for i,o in enumerate(unreal.exports) if o['name'].lower()==name.lower())
 for actor,(export,cls,obj) in enumerate(actors):
- d=defaults(cls.lower());props=properties(obj,package.names)
+ flock=a.nyleve and cls in ('HorseFlySwarm','BiterFishSchool')
+ if flock:cls='HorseFly' if cls=='HorseFlySwarm' else 'BiterFish'
+ d=defaults(cls.lower());props={} if flock else properties(obj,package.names)
  mesh_name=objname(d.get('mesh','None'))
  if 'Mesh' in props:
   ref=Reader(props['Mesh']).index();mesh_name=package.reference(ref)[-1] if ref else 'None'
@@ -120,9 +122,16 @@ for actor,(export,cls,obj) in enumerate(actors):
   elif cls=='PHeart':
    frames=list(range(m['frames']));breath=len(frames);animation_mode=2;animation_rate=round(m['sequences']['all']['rate']*256)
   elif cls=='Fan2':animation_mode=3
+  if a.nyleve:
+   from nyleve_pack import animation
+   frames=animation(cls,m,frames)
   draw=float(d.get('drawscale' ,'1').strip('+'))
   if 'DrawScale' in props:draw=struct.unpack('<f',props['DrawScale'])[0]
   rotation=struct.unpack('<3i',props.get('Rotation',bytes(12)))
+  # The four NyLeve pawn classes share one pose bank each. Render yaw
+  # from ActorState so turning and loading an old save use the same basis.
+  if a.nyleve and cls in ('LesserBrute','Tentacle','Nali','Manta','bird1','NaliRabbit'):
+   rotation=(rotation[0],0,rotation[2])
   base_pivot=dict(re.findall(r'([XYZ])=([+0-9.eE-]+)',d.get('prepivot',''),re.I))
   pivot=struct.unpack('<3f',props['PrePivot']) if 'PrePivot' in props else tuple(float(base_pivot.get(k,0)) for k in 'XYZ')
   positions=[]
@@ -134,6 +143,17 @@ for actor,(export,cls,obj) in enumerate(actors):
   radius=max(max(abs(v) for v in q) for q in positions)
   instances.append((actor,len(meshes)));meshes.append(dict(vertices=m['frame_vertices'],frames=len(frames),breath=breath,running=running,positions=positions,geometry=geometry,levels=level_geometries,full_detail=full_detail,radius=radius,animation_mode=animation_mode,animation_rate=animation_rate,rotation=rotation,rotation_rate=struct.unpack('<3i',props.get('RotationRate',struct.pack('<3i',0,0,20000)))[2],name=mesh_name,lod=m.get("lod",{})))
  except (ValueError,KeyError,StopIteration,struct.error) as error:failures.append(dict(actor=obj['name'],mesh=mesh_name,error=str(error)))
+if a.nyleve:
+ from nyleve_pack import pack
+ # Preserve the original placement indices used by the static visibility grid.
+ instances.sort(key=lambda pair: actors[pair[0]][1] in ('HorseFlySwarm','BiterFishSchool'))
+ if failures:raise ValueError(failures)
+ pack(geometries,meshes,instances,textures,actors)
+ raise SystemExit
+if a.skins64:
+ from vortex64 import props
+ props(textures)
+ raise SystemExit
 if report['materials']+len(textures)>125:raise ValueError('Palette VRAM exceeded')
 out=['/* Generated original Vortex mesh content. */','#include "prop_mesh.h"']
 for i,g in enumerate(geometries.values()):

@@ -86,7 +86,7 @@ static void sky_draw(const SkyZone *sky,m4x3 view,u32 elapsed){
     glLoadMatrix4x3(&view);
     glMatrixMode(GL_PROJECTION);
     glLoadMatrix4x4(&projection);
-    glPolyFmt(POLY_CULL_NONE|POLY_ALPHA(31)|POLY_ID(57));
+    glPolyFmt(POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_ID(57));
     glColor(RGB15(31,31,31));
     for(unsigned j=0;j<2;j++){
         GFX_TEX_FORMAT=(SKY_TEX+1024*j)|(3u<<16)|(4u<<20)|(4u<<23)|(3u<<26);
@@ -96,7 +96,7 @@ static void sky_draw(const SkyZone *sky,m4x3 view,u32 elapsed){
     projection.m[10]=-16376;
     projection.m[14]=-1;
     glLoadMatrix4x4(&projection);
-    glPolyFmt(POLY_CULL_NONE|POLY_ALPHA(31)|POLY_ID(58));
+    glPolyFmt(POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_ID(58));
     for(unsigned j=0;j<3;j++)moon_draw(sky,j,&view,elapsed);
 
     flight_flares(&view);
@@ -113,7 +113,7 @@ static void sky_draw(const SkyZone *sky,m4x3 view,u32 elapsed){
     int pan[2];
     for(int k=0;k<2;k++)
         pan[k]=(int)(((uint64_t)elapsed*sky->pan[k]*1000)/(59826*32))&2047;
-    glPolyFmt(POLY_CULL_NONE|POLY_ALPHA(31)|POLY_ID(59));
+    glPolyFmt(POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_ID(59));
     GFX_TEX_FORMAT=(SKY_TEX+2048)|(3u<<16)|(4u<<20)|(4u<<23)|(6u<<26);
     GFX_PAL_FORMAT=SKY_PAL+4;
     glColor(RGB15(31,31,31));

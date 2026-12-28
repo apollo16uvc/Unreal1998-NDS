@@ -43,7 +43,10 @@ def bake(pc, genfx, world):
         radius = round(256*scale*256/640)
         slot = actors[export]
         centers.append(struct.unpack_from('<3h',data,off+slot*stride+8))
-        lines.append(f'    {{{slot},{export},{color},{radius},{skins.index(path[2])}}}, /* {actor["name"]} */')
+        lines.append(f'    {{{slot},{export},{color},{radius},{(int(path[2]=='flare4') if pc.stem.lower()=='nyleve' else skins.index(path[2]))}}}, /* {actor["name"]} */')
+    if pc.stem.lower()=='nyleve':
+        assert len(centers)==30
+        return '\n'.join(['static const CoronaDef ny_coronas[] = {', *lines[-30:], '};',''])
     assert len(centers)==13
     # Group all sides of each Lights8 fixture. Keep one anchor per lit bulb,
     # and avoid placing a second halo over an authored corona.

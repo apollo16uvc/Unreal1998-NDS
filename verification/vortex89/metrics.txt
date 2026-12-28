@@ -1,0 +1,48 @@
+Vortex 350 13429 frames submitted 6537 seconds 218.62 fps 29.9
+lowest HUD reading 28.9 min free KiB 720.7
+diagnostic_hw_polygons 1871
+diagnostic_hw_vertices 5164
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 556
+skip_prop 2761
+visible_prop_count 10
+texture_vram_bytes [496640]
+textures_ready [1]
+effect_texture_ready [1]
+vram_registry_failures [0]
+vram_address_errors [0]
+ny_ready [0]
+texture_vram_bytes [461824]
+textures_ready [1]
+effect_texture_ready [1]
+vram_registry_failures [0]
+vram_address_errors [0]
+ny_ready [1]
+NyLeve moving 13679 14524 frames submitted 423 seconds 14.12 fps 29.95
+lowest HUD reading 29.4 min free KiB 726.5
+diagnostic_hw_polygons 1497
+diagnostic_hw_vertices 3314
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 0
+skip_prop 0
+visible_prop_count 9
+NyLeve outdoors 13971 14523 frames submitted 276 seconds 9.23 fps 29.91
+lowest HUD reading 29.9 min free KiB 726.5
+diagnostic_hw_polygons 1497
+diagnostic_hw_vertices 3314
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 0
+skip_prop 0
+visible_prop_count 9
+NyLeve including idle 13634 15103 frames submitted 734 seconds 24.55 fps 29.89
+lowest HUD reading 29.4 min free KiB 685.0
+diagnostic_hw_polygons 1497
+diagnostic_hw_vertices 3314
+diagnostic_overflows 0
+diagnostic_underflows 0
+world_omitted_triangles 0
+skip_prop 0
+visible_prop_count 9

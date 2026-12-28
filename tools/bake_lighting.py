@@ -309,9 +309,12 @@ def encode(faces,surfaces,samples,slots,defs,spatial,panel,grid):
     # The last 81 entries describe a 9 by 9 grid on the fan deck.
     # The last row meets a second quad on the same PC surface. Match
     # its edge interpolation instead of resampling across that BSP cut.
-    left,right=(values[corners[panel][j]] for j in (3,2))
-    for x in range(9):
-        grid.append({i:tuple(((8-x)*left.get(i,(0,0,0))[k]+x*right.get(i,(0,0,0))[k])/8
+    if panel==65535:
+        indices.extend([0]*81)
+    else:
+        left,right=(values[corners[panel][j]] for j in (3,2))
+        for x in range(9):
+            grid.append({i:tuple(((8-x)*left.get(i,(0,0,0))[k]+x*right.get(i,(0,0,0))[k])/8
                              for k in range(3)) for i in left.keys()|right.keys()})
     indices.extend(vertex(field) for field in grid)
     used={i for i in counts if i>0}
@@ -320,7 +323,7 @@ def encode(faces,surfaces,samples,slots,defs,spatial,panel,grid):
         if defs[slot*8]==3 and phase and any(-j in counts for j in range(phase,phase+32)):
             used.add(i)
     print('Spatial channels',sum(i<0 for i in counts),'corner contributions',sum(v for i,v in counts.items() if i<0))
-    if len(indices)>32768 or len(stream)>32768 or set(slots)!=used:
+    if len(indices)>32768 or len(stream)>32768 or (panel!=65535 and set(slots)!=used):
         raise ValueError((len(indices),len(stream),set(slots)-used))
     print(sum(bool(t&32768) for t in tags),'interpolated primitives,',len(records),
           'light records,',len(indices),'corner words,',len(stream),'light words')
@@ -429,7 +432,15 @@ def bake(pc,world):
         return result
 
     samples=[]
+    outdoor=pc.stem.lower()=='nyleve'
+    if outdoor:
+        raw=world.read_bytes()
+        offset=next(o for k,o,n,s in struct.iter_unpack('<4I',raw[128:128+16*struct.unpack_from('<I',raw,12)[0]]) if k==16)
     for flags,parts,points in faces:
+        ambient=SHADOW
+        if outdoor:
+            zone=max(raw[offset+2*len(samples):offset+2*len(samples)+2])
+            ambient+={1:3,15:2}.get(zone,0)
         pf,_,_,_,_,lm=surfaces[parts[0][0]]
         if flags&2 or pf&0x00400000 or lm<0:
             base=30 if pf&0x00400000 else 16 if lm<0 else SHADOW
@@ -457,8 +468,10 @@ def bake(pc,world):
             for rgb in field.values():
                 for k in range(3):
                     rgb[k]/=total
-            corners.append(expose(SHADOW,field.pop(0,(0,0,0)),field))
+            corners.append(expose(ambient,field.pop(0,(0,0,0)),field))
         samples.append(corners)
+    if pc.stem.lower()=='nyleve':
+        return encode(faces,surfaces,samples,slots,defs,lambda point,x:x,65535,[])
     points,split=spatial_channels(triangles,actors,waves)
     # The raised platform underneath both rotors has no interior vertices.
     # Match the original BSP surface, independent of DS primitive order.

@@ -4,9 +4,11 @@ import gzip
 import hashlib
 
 root = Path(__file__).resolve().parents[1]
-world = root/'build/nitrofs/maps/vortex.uds'
-pack = root/'prebuilt/vortex.lit.gz'
-data = gzip.decompress(pack.read_bytes())
+import sys
+
+target = Path(sys.argv[1]) if len(sys.argv)>1 else root/'build/nitrofs/maps/vortex.lit'
+world = target.with_suffix('.uds')
+data = gzip.decompress((root/'prebuilt'/(target.name+'.gz')).read_bytes())
 if hashlib.sha256(world.read_bytes()).digest() != data[:32]:
-    raise SystemExit('Geometry changed. Regenerate with tools/bake_lighting.py Vortex2.unr')
-world.with_suffix('.lit').write_bytes(data[32:])
+    raise SystemExit(f'Geometry changed. Regenerate {target.name} for {world.name}')
+target.write_bytes(data[32:])

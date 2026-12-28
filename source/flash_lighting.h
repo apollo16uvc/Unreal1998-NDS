@@ -15,7 +15,8 @@ typedef struct {
     int32_t p[3];
     unsigned zone;
     uint8_t rgb[3],moving;
-    uint16_t radius,scale;
+    uint16_t radius;
+    uint32_t scale;
     int32_t anchor[3];
 } Flash;
 typedef struct {
@@ -24,7 +25,7 @@ typedef struct {
     unsigned count;
     uint8_t falloff[207];
     uint16_t arc[2];
-    unsigned arcs;
+    unsigned arcs,units;
 } FlashLighting;
 
 /* Vortex Q12 coordinates, 25 * (LightRadius + 1) Unreal units. */
@@ -38,6 +39,7 @@ static void flash_reset(FlashLighting *l,const MapFile *m){
     free(l->mask);
     memset(l,0,sizeof(*l));
     if(!m)return;
+    l->units=m->unit_scale_q16;
     l->mask=calloc(m->scene.triangle_count,1);
     /* spatial_NonIncidence, quantized by squared distance. */
     for(unsigned i=0;i<sizeof(l->falloff);i++){
@@ -45,6 +47,7 @@ static void flash_reset(FlashLighting *l,const MapFile *m){
         while(r*r<i*4096)r++;
         l->falloff[i]=((102*FLASH_RADIUS-100*r)*64+50*FLASH_RADIUS)/(100*FLASH_RADIUS);
     }
+    if(l->units==56129)return;
     for(unsigned i=0;i<m->mover_count && l->arcs<2;i++){
         const MoverDef *d=m->movers+i;
         if(d->count && m->mover_triangles[d->first].material==FLASH_ARC_MATERIAL)
@@ -88,6 +91,7 @@ static void flash_add(FlashLighting *l,const Scene *s,uint64_t visible,
                       const int32_t *p,const uint8_t rgb[3],unsigned radius,
                       unsigned moving,unsigned *count,int *dirty){
     if(*count==FLASH_LIMIT)return;
+    if(l->units==56129)radius=(radius*56129+120519)/241038;
     Flash *f=&l->lights[*count];
     int fresh=*count>=l->count || f->radius!=radius || f->moving!=moving;
     if(fresh || memcmp(f->p,p,sizeof(f->p))){
@@ -124,7 +128,7 @@ static void flash_tick(FlashLighting *l,const Campaign *c,uint64_t visible,
      * floor and should stop emitting when their centres leave the room. */
     unsigned power=arc_power(c->ticks);
     uint8_t rgb[3]={power*14/31,power*17/31,power};
-    if(visible&(UINT64_C(1)<<9)){
+    if(l->units!=56129 && (visible&(UINT64_C(1)<<9))){
         const int32_t lower[3]={-9757,-5061,2295};
         /* Zone 9 has only large boundary quads. The closest wall is
          * 1235 units away and the back wall corners start at 2753. */
@@ -170,7 +174,10 @@ static void flash_tick(FlashLighting *l,const Campaign *c,uint64_t visible,
         unsigned stage=(bolt->charged>>1)&7;
         int32_t p[3];
         for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
-        flash_add(l,s,visible,p,bolt_rgb[stage<5?stage:0],BOLT_RADIUS,1,&count,&dirty);
+        static const uint8_t rocket_rgb[3]={21,10,3},sting_rgb[3]={4,16,5};
+        const uint8_t *color=bolt->charged==NY_ROCKET?rocket_rgb:
+                             bolt->charged==NY_STING?sting_rgb:bolt_rgb[stage<5?stage:0];
+        flash_add(l,s,visible,p,color,BOLT_RADIUS,1,&count,&dirty);
     }
     for(unsigned i=0;i<4 && count<FLASH_LIMIT;i++){
         const ImpactLight *hit=&c->impacts[(c->impact_cursor-1-i)&3];

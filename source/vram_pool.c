@@ -57,7 +57,7 @@ int vram_pool_texture(GL_TEXTURE_TYPE_ENUM format,int width,int height,int param
     Resource *r=resource(bound_name,1);if(!r)return 0;
     int ok=glTexImageNtr2D(format,width,height,params,pixels,palette);
     if(!ok){for(unsigned i=0;i<4;i++)glUnlockVRAMBank(banks[i]);ok=glTexImageNtr2D(format,width,height,params,pixels,palette);vram_pool_select(selected_pool);if(ok)vram_texture_spills++;}
-    if(ok){unsigned bytes=(unsigned)width*(unsigned)height*(format==GL_RGBA?2:1);r->tex=bytes;texture_vram_bytes+=bytes;account(glGetTexturePointer(bound_name),bytes,0,1);}
+    if(ok){unsigned bytes=(unsigned)width*(unsigned)height*(format==GL_RGBA?2:1);if(format==GL_RGB16)bytes/=2;else if(format==GL_RGB4)bytes/=4;r->tex=bytes;texture_vram_bytes+=bytes;account(glGetTexturePointer(bound_name),bytes,0,1);}
     return ok;
 }
 int vram_pool_palette(int colors,const void *source) {

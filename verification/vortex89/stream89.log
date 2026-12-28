@@ -1,0 +1,8 @@
+Map sizes {64: 99, 0: 1}
+textures_ready 1
+effect_texture_ready 1
+texture_vram_bytes 496640
+detail_uploads 38
+vram_registry_failures 0
+vram_address_errors 0
+Animation phases [8, 8, 16, 8, 8, 8, 16, 8, 8]

@@ -41,8 +41,8 @@ static int light_load(WorldLighting *l,MapFile *m,const char *path) {
     l->corners=malloc((h.indices+h.words)*2);
     if(!tags || !l->corners || fread(l->lights,sizeof(BakedLight),h.count,f)!=h.count ||
        fread(tags,2,h.faces,f)!=h.faces || fread(l->corners,2,h.indices+h.words,f)!=h.indices+h.words)goto fail;
-    if(h.indices<81 || fread(&l->panel,2,1,f)!=1 || l->panel>=h.faces ||
-       (m->scene.flags[l->panel]&48)!=16)goto fail;
+    if(h.indices<81 || fread(&l->panel,2,1,f)!=1 || (l->panel!=65535 && (l->panel>=h.faces ||
+       (m->scene.flags[l->panel]&48)!=16)))goto fail;
     l->records=l->corners+h.indices;
     unsigned waves=0;
     for(unsigned i=0;i<h.count;i++){
@@ -112,7 +112,7 @@ static void wave_levels(uint8_t *out,unsigned tick,unsigned level){
 static void light_tick(WorldLighting *l,const Campaign *c) {
     unsigned tick=c->ticks;
     if(!l->count || tick==l->last_tick)return;
-    rotor_levels(l->level+ROTOR_FIRST,tick);
+    if(l->panel!=65535)rotor_levels(l->level+ROTOR_FIRST,tick);
     for(unsigned i=0;i<l->count;i++){
         const BakedLight *b=l->lights+i;
         unsigned level;
