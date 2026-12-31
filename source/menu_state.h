@@ -1,9 +1,9 @@
 #ifndef MENU_STATE_H
 #define MENU_STATE_H
 #include "save_game.h"
-enum Page { ROOT, OPTIONS, AUDIO, VIDEO, SKILL, LOAD_LIST, SAVE_LIST, QUIT, RESTART, OVERWRITE, RELOAD, PAGES };
+enum Page { ROOT, OPTIONS, AUDIO, VIDEO, SKILL, LOAD_LIST, SAVE_LIST, MAP_LIST, RECOVERY, QUIT, TEST_CONFIRM, RESTART, OVERWRITE, RELOAD, PAGES };
 enum Item { SENS=PAGES, INVERT, BOB, STATS, MUSIC, SOUND, BRIGHT, FPS_CAP, DISTANCE, REVERB, SIGHT,
-            CHOOSE, SLOT, CONFIRM, CANCEL };
+            CHOOSE, TEST_MAP, SLOT, RETRY_LEVEL, CONFIRM, CANCEL };
 typedef struct { const char *label,*help;int action; } MenuRow;
 typedef struct { const char *name; int count; MenuRow rows[7]; } MenuPage;
 #define SLOTS {{"SLOT ONE","",SLOT},{"SLOT TWO","",SLOT},{"SLOT THREE","",SLOT}}
@@ -17,11 +17,15 @@ static const MenuPage pages[PAGES]={
         {"VIDEO","Adjust brightness, frame rate, range and crosshair.",VIDEO},
         {"SAVE GAME","Save your progress.",SAVE_LIST},
         {"QUIT","End this game and return to the title.",QUIT}}},
-    [OPTIONS]={"OPTIONS",4,{
+    [OPTIONS]={"OPTIONS",5,{
         {"SENSITIVITY","Change touch aiming speed.",SENS},
         {"INVERT LOOK","Reverse vertical touch aiming.",INVERT},
         {"VIEW BOB","Toggle weapon movement as you walk.",BOB},
-        {"TOUCH SCREEN","Choose inventory or stats when you play.",STATS}}},
+        {"TOUCH SCREEN","Choose inventory or stats when you play.",STATS},
+        {"TEST MAP","Start a map at the current difficulty.",MAP_LIST}}},
+    [MAP_LIST]={"TEST MAP",2,{
+        {"VORTEX RIKERS","Start at the prison ship.",TEST_MAP},
+        {"NYLEVE FALLS","Start outside with a dispersion pistol.",TEST_MAP}}},
     [VIDEO]={"VIDEO",4,{
         {"BRIGHTNESS","Adjust the brightness of the game view.",BRIGHT},
         {"FPS CAP","Limit play and flyby to 30 FPS. Off allows up to 60 FPS.",FPS_CAP},
@@ -37,7 +41,10 @@ static const MenuPage pages[PAGES]={
         {"HARD","Full blast damage and tougher enemies.",CHOOSE},
         {"UNREAL","Full blast damage and the toughest enemies.",CHOOSE}}},
     [LOAD_LIST]={"LOAD GAME",3,SLOTS},
+    [RECOVERY]={"LOAD GAME",4,{{"RESTART","Restart this level.",RETRY_LEVEL},
+        {"SLOT ONE","",SLOT},{"SLOT TWO","",SLOT},{"SLOT THREE","",SLOT}}},
     [SAVE_LIST]={"SAVE GAME",3,SLOTS},
+    [TEST_CONFIRM]=QUESTION("TEST MAP?","Discard unsaved progress and start this map.","Keep your current game."),
     [QUIT]=QUESTION("QUIT?","End this session and return to the title.","Return to the main menu."),
     [RESTART]=QUESTION("NEW GAME?","Discard your progress and start in Vortex Rikers.","Keep your current game."),
     [OVERWRITE]=QUESTION("OVERWRITE?","Replace the selected saved game.","Keep the previous save."),
@@ -68,8 +75,9 @@ static inline void menu_move(MenuState *s,int dy){
     s->notice=NULL;
 }
 static inline int menu_back(MenuState *s){
+    if(s->page==RECOVERY)return MENU_RESUME;
     if(s->page==ROOT)return s->playing?MENU_RESUME:0;
-    s->page=s->page==OVERWRITE?SAVE_LIST:s->page==RELOAD?LOAD_LIST:s->page==RESTART?SKILL:ROOT;
+    s->page=s->page==MAP_LIST?OPTIONS:s->page==TEST_CONFIRM?MAP_LIST:s->page==OVERWRITE?SAVE_LIST:s->page==RELOAD?LOAD_LIST:s->page==RESTART?SKILL:ROOT;
     s->notice=NULL;
     return 0;
 }
@@ -118,18 +126,23 @@ static inline int menu_act(MenuState *s,MenuSettings *v,int dx){
     else if(a==CHOOSE){
         if(!s->playing){v->skill=s->selected[SKILL];return MENU_NEW;}
         s->page=RESTART;
-    }else if(a==SLOT){
-        int k=s->selected[s->page];
+    }else if(a==TEST_MAP){
+        if(!s->playing)return s->selected[MAP_LIST]?MENU_NYLEVE:MENU_NEW;
+        s->page=TEST_CONFIRM;
+    }else if(a==RETRY_LEVEL)return MENU_RETRY;
+    else if(a==SLOT){
+        int k=s->selected[s->page]-(s->page==RECOVERY);
         if(s->page==SAVE_LIST){
             if(!s->occupied[k])return MENU_SAVE+k;
             s->page=OVERWRITE;
         }else{
             if(!s->occupied[k]){s->notice="This slot is empty.";return 0;}
-            if(!s->playing)return MENU_LOAD+k;
+            if(!s->playing || s->page==RECOVERY)return MENU_LOAD+k;
             s->page=RELOAD;
         }
     }else if(a==CONFIRM){
         switch(s->page){
+        case TEST_CONFIRM:return s->selected[MAP_LIST]?MENU_NYLEVE:MENU_NEW;
         case QUIT:menu_open(s,0);return 0;
         case OVERWRITE:return MENU_SAVE+s->selected[SAVE_LIST];
         case RELOAD:return MENU_LOAD+s->selected[LOAD_LIST];
@@ -139,9 +152,10 @@ static inline int menu_act(MenuState *s,MenuSettings *v,int dx){
     if(s->page>=QUIT)s->selected[s->page]=1;
     return 0;
 }
-static inline int menu_pitch(const MenuState *s){return menu_count(s)>5?23:26;}
+static inline int menu_pitch(const MenuState *s){return s->page==RECOVERY || menu_count(s)>5?23:26;}
 static inline int menu_touch_y(const MenuState *s){
     if(s->page>=QUIT)return 46;
+    if(s->page==RECOVERY)return 22;
     if(s->page==SKILL)return 26;
     if(s->page==LOAD_LIST || s->page==SAVE_LIST)return 36;
     return menu_count(s)>5?1:(5-menu_count(s))*13;

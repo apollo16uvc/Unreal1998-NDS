@@ -59,11 +59,11 @@ static void check_combat(void){
     Combat b={.weapon=1,.owned=2,.end={600,0,0}};
     SceneCamera cam={0};
     for(int i=0;i<100;i++)campaign_tick(&c,&p,&b,&cam);
-    assert(p.health==88);
+    assert(p.health==93);
     campaign_shot(&c,&b,125);
     assert(c.states[0].phase==NY_DEAD && !c.states[0].health);
     for(int i=0;i<240;i++)campaign_tick(&c,&p,&b,&cam);
-    assert(p.health==88);
+    assert(p.health==93);
     campaign_release(&c);
     puts("PASS Tentacle windup, projectile damage and death");
 }

@@ -1,5 +1,5 @@
 """Retain authored mirror flags and opaque base data for the reflection shader."""
-import json
+import re
 import pathlib
 import struct
 import sys
@@ -21,25 +21,28 @@ _,packed=pack_movers([], [tri], b'', [(7,False)], [texture])
 assert packed[-2:]==bytes([0,64])
 
 root=pathlib.Path(__file__).resolve().parents[1]
-report=json.loads((root/'build/campaign/vortex/bsp_report.json').read_text())
-assert report['mirror_surfaces']==4 and report['mirror_triangles']==104
-raw=(root/'build/campaign/vortex/Vortex2.uds').read_bytes()
+raw=(root/'build/nitrofs/maps/vortex.uds').read_bytes()
 words=struct.unpack_from('<32I',raw)
 chunks={}
 for i in range(words[3]):
     kind,offset,count,stride=struct.unpack_from('<4I',raw,128+i*16)
     chunks[kind]=(offset,count,stride)
 material_offset,n,_=chunks[6];flags_offset,_,_=chunks[7]
-mirrors=set(report['mirror_materials']);assert mirrors
-assert all(not report['material_alpha'][m] for m in mirrors)
+# The four authored Vortex mirrors share material 10. Cross-check
+# the packed flags against the separate texture table staged for the ROM.
+textures=(root/'build/textures.h').read_text()
+alpha=[int(x) for x in re.search(r'game_texture_alpha\[.*?\]\s*=\s*\{([^}]+)',textures)[1].strip(', \n').split(',')]
+mirrors={raw[material_offset+i] for i in range(n) if raw[flags_offset+i]&64}
+assert mirrors=={10} and not alpha[10]
 seen=0
 source_mirrors=0
 for i in range(n):
+    assert bool(raw[flags_offset+i]&8)==bool(alpha[raw[material_offset+i]])
     if raw[flags_offset+i]&64:source_mirrors+=2 if raw[flags_offset+i]&16 else 1
     if raw[material_offset+i] in mirrors:
         assert not raw[flags_offset+i]&8,'Mirror still uses A5 alpha texels'
         seen+=1
 assert seen>0
 assert source_mirrors==104,'Authored mirror surface flags were lost during packing'
-assert any(report['material_alpha']),'Ordinary translucent glass/effects lost alpha'
+assert any(alpha),'Ordinary translucent glass/effects lost alpha'
 print('PASS: 104 source mirror triangles retain reflection flags and opaque base textures; glass alpha and moving-brush flags retained')

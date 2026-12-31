@@ -1,5 +1,6 @@
 """Verify the DS music records, including timing and loop alignment."""
 from pathlib import Path
+import re
 import struct
 
 bank = Path('build/audio/soundbank.bin').read_bytes()
@@ -12,7 +13,8 @@ def record(index):
 
 
 sample_count, songs = struct.unpack_from('<HH', bank)
-assert songs == 2
+ids = dict(re.findall(r'#define MOD_(\w+)\s+(\d+)', Path('build/audio/soundbank.h').read_text()))
+assert songs == 3 and ids == {'VORTEX': '0', 'DUSK': '1', 'FLIGHT': '2'}
 for number, title in enumerate(('vortex', 'dusk')):
     src = Path(f'build/audio/{title}.s3m').read_bytes()
     staged = Path(f'build/music8/{title}.s3m').read_bytes()
@@ -53,3 +55,11 @@ for number, title in enumerate(('vortex', 'dusk')):
             assert abs(8*span - length) <= 8, (title, i)
     print(title, active, 'instruments,', loops, 'loops,',
           sum(len(record(j)) for j in used), 'sample bytes,', len(module)+8, 'module bytes')
+
+# mmutil synthesizes an instrument per sample for sample-mode IT modules.
+flight = Path('prebuilt/flight.it').read_bytes()
+assert flight[:4] == b'IMPM'
+orders, instruments, samples, patterns = struct.unpack_from('<4H', flight, 32)
+module = record(sample_count+int(ids['FLIGHT']))[8:]
+assert struct.unpack_from('<4H', module) == (orders, instruments or samples, samples, patterns)
+print('flight', samples, 'samples,', patterns, 'patterns,', len(module)+8, 'module bytes')

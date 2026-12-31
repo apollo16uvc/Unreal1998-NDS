@@ -1,5 +1,6 @@
 #include "player.h"
 #include <stdlib.h>
+#include <math.h>
 #include <string.h>
 
 static int32_t fixed_world(const Player *p,int world) { return (int32_t)((int64_t)p->scale*world); }
@@ -98,6 +99,44 @@ static int32_t approach(int32_t value,int32_t goal,int32_t amount) {
     if (value<goal) return value+amount>goal ? goal : value+amount;
     return value-amount<goal ? goal : value-amount;
 }
+/* PlayerSwimming uses the view axes, 200 UU/s and fluid friction 1.2.
+ * Human buoyancy 99 against mass 100 leaves 1% of normal gravity. */
+static void swim(Player *p,const Scene *scene,SceneCamera *camera,int forward,int strafe,int rise){
+    int32_t f[3],r[3],u[3],dir[3];
+    scene_axes(camera,f,r,u);
+    p->grounded=p->hop_axis=0;
+    int length2=0;
+    for(int j=0;j<3;j++){
+        dir[j]=forward*f[j]+strafe*r[j]+(j==1 && rise?4096:0);
+        length2+=dir[j]*dir[j];
+    }
+    int length=length2?(int)sqrt(length2):1;
+    int accel=world_rate(p,2048,3600),speed=world_rate(p,200,60);
+    int64_t v2=0;
+    for(int j=0;j<3;j++){
+        int v=p->velocity[j];
+        v-=v/50;
+        v+=(int)((int64_t)accel*dir[j]/length);
+        if(j==1)v-=world_rate(p,950,360000);
+        p->velocity[j]=v;
+        v2+=(int64_t)v*v;
+    }
+    if(v2>(int64_t)speed*speed){
+        int norm=(int)sqrt((double)v2);
+        for(int j=0;j<3;j++)p->velocity[j]=(int)((int64_t)p->velocity[j]*speed/norm);
+    }
+    for(int j=0;j<3;j++){
+        if(move_axis(p,scene,j,p->velocity[j]))continue;
+        if(j!=1 && !try_step(p,scene,j,p->velocity[j]) && rise && p->swimming==1){
+            /* Head clear of water, test the lip before boosting onto it. */
+            int32_t q[3];memcpy(q,p->position,sizeof(q));
+            q[1]+=fixed_world(p,44);q[j]+=p->velocity[j];
+            if(clear_at(p,scene,q))p->velocity[1]=world_rate(p,364,60);
+        }
+        p->velocity[j]=0;
+    }
+    player_camera(p,camera);
+}
 void player_tick(Player *p,const Scene *scene,SceneCamera *camera,int forward,int strafe,int jump,int turn,int look) {
     if (camera->paused) return;
     if(p->health<=0){p->velocity[0]=p->velocity[1]=p->velocity[2]=0;player_camera(p,camera);return;}
@@ -106,6 +145,7 @@ void player_tick(Player *p,const Scene *scene,SceneCamera *camera,int forward,in
     scene_tick(scene,camera,0,0,0,turn,look);
     int32_t target_eye=fixed_world(p,23);
     p->eye+=(target_eye-p->eye)/5;
+    if(p->swimming){swim(p,scene,camera,forward,strafe,jump);return;}
     int32_t probe[3];memcpy(probe,p->position,sizeof(probe));probe[1]-=65536;
     if (p->grounded && clear_at(p,scene,probe)) p->grounded=0;
     if (jump && p->grounded) {
@@ -141,10 +181,16 @@ void player_tick(Player *p,const Scene *scene,SceneCamera *camera,int forward,in
     }
     if (!p->grounded) p->velocity[1]-=world_rate(p,950,3600);
     else p->velocity[1]=0;
-    int32_t terminal=-world_rate(p,1200,60);
+    int32_t terminal=-world_rate(p,2500,60);
     if (p->velocity[1]<terminal) p->velocity[1]=terminal;
     if (!move_axis(p,scene,1,p->velocity[1])) {
-        if (p->velocity[1]<0) { if (!p->grounded)p->landings++;p->grounded=1; }
+        if (p->velocity[1]<0) {
+            if(!p->grounded){
+                p->landings++;
+                p->landing_speed=(int)((-(int64_t)p->velocity[1]*60+p->scale/2)/p->scale);
+            }
+            p->grounded=1;
+        }
         p->velocity[1]=0;
     }
     if(p->velocity[1]<=0)p->hop_axis=0;

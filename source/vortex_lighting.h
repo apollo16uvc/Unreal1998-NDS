@@ -22,7 +22,7 @@ typedef struct {
     unsigned count,last_tick;
     uint8_t level[LIGHT_LEVELS];
     uint16_t *corners;
-    uint16_t panel;
+    uint16_t panel,probe_step;
 } WorldLighting;
 
 static void light_close(WorldLighting *l) {
@@ -76,6 +76,8 @@ static int light_load(WorldLighting *l,MapFile *m,const char *path) {
     }
     /* The scene view is read-only. Its resident color chunk is owned by m. */
     memcpy((void *)m->scene.colors,tags,h.faces*2);
+    /* Sample roughly every 26 Unreal units on either map. */
+    l->probe_step=(26*m->unit_scale_q16+32768)>>16;
     l->count=h.count;l->last_tick=UINT32_MAX;
     free(tags);fclose(f);
     return 1;

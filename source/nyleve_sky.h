@@ -33,7 +33,10 @@ static void ny_sky_index(MapFile *map){
         if(z==NY_SKY_ZONE || z==17 || s->materials[i]==3)((uint8_t*)s->flags)[i]|=2;
     }
 }
-static void ny_sky_draw(void){
+static inline unsigned ny_horizon(void){
+    return ny_sky_count && horizon_texture;
+}
+static void ny_sky_draw(int forward_y,int up_y){
     const Scene *s=&bsp_scene;
     const int16_t *camera=loaded_map.actors[NY_SKY_CAMERA].position;
     /* Four times the 60.53 degree HUD projection keeps distinct far
@@ -67,6 +70,25 @@ static void ny_sky_draw(void){
             }
             glEnd();
         }
+    }
+    if(ny_horizon() && (unsigned)fog_range<RANGE_COUNT){
+        static const u8 veil[]={31,28,25,16};
+        glBindTexture(0,0);
+        glBindTexture(0,horizon_texture);
+        glLoadIdentity();
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        // Scale by the inverse vertical projection. At 4095 the DS
+        // rounds the veil into the ridge depth and drops it.
+        /* As the eye submerges, extend the haze over the sky without
+         * tinting the HUD or adding a second translucent layer. */
+        int dry=DIVE_TICKS-valley.wet;
+        int up=up_y*16384/28082;
+        horizon_draw(0,up*dry/DIVE_TICKS,(forward_y*dry-512*(int)valley.wet)/DIVE_TICKS,
+                     4094,valley.rgb,air_mix(veil[fog_range],29,valley.wet,DIVE_TICKS));
+        glPopMatrix(1);
+        glMatrixMode(GL_PROJECTION);
     }
     glPopMatrix(1);
     glMatrixMode(GL_MODELVIEW);

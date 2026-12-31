@@ -507,6 +507,7 @@ static inline void rank_face(const Scene *s,const int32_t eye[3],const uint8_t *
         band=1;
         if(!sampled || !(sampled[id>>3]&(1u<<(id&7)))){
             band+=d/SCENE_NEAR_BAND;
+            if(band>2 && scene_prominent(s->bounds+id,d))band=2;
             if(band>=RANK_BANDS)band=RANK_BANDS-1;
         }
     }

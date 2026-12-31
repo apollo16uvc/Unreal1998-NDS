@@ -67,7 +67,7 @@ ifneq ($(wildcard build/nitrofs/maps/vortex.uds),)
 CFLAGS_ARM += -DHAVE_CAMPAIGN -DHAVE_BSP -DHAVE_TEXTURES -Ibuild
 NITRO_ARGS := -d build/nitrofs
 build/game_menu.o: prebuilt/menu79.h source/menu_water.h
-build/nitrofs/textures/menu.bin: prebuilt/menu76.bin prebuilt/menu79.panel tools/menu79.py
+build/nitrofs/textures/menu.bin: prebuilt/menu76.bin prebuilt/menu79.panel tools/menu79.py tools/texture124.py
 	@mkdir -p $(@D)
 	python3 tools/menu79.py
 AUDIO_OBJS :=
@@ -80,7 +80,7 @@ build/nitrofs/maps/vortex.lit: build/nitrofs/maps/vortex.uds prebuilt/vortex.lit
 	python3 tools/prepare_lighting.py $@
 build/nitrofs/maps/nyleve.lit build/nitrofs/maps/nyleve.pvs: build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
 	python3 tools/prepare_lighting.py $@
-build/campaign.o: source/nyleve_pawns.h source/nyleve_orders.h prebuilt/nyleve_paths.h prebuilt/nyleve_orders.h prebuilt/nyleve_skill.h
+build/campaign.o: source/physical.h source/carcass.h source/nyleve_pawns.h source/nali.h source/wildlife.h source/nyleve_orders.h prebuilt/nyleve_orders.h source/encounters.h prebuilt/encounters107.h
 build/nitrofs/maps/nyleve.sky: prebuilt/nyleve.sky.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
 	python3 tools/prepare_lighting.py $@
 build/nitrofs/maps/nyleve.fx: prebuilt/nyleve.fx.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
@@ -102,12 +102,24 @@ $(VX64): build/nitrofs/textures/%: prebuilt/%
 	mkdir -p $(@D)
 	cp $< $@
 build/main.o: source/vortex64.h prebuilt/doors64.h
-NITRO_DEPS := $(VX64) build/nitrofs/weapons/weapon64.bin build/nitrofs/maps/nyleve.sky build/nitrofs/maps/nyleve.fx build/nitrofs/maps/nyleve.models build/nitrofs/maps/nyleve.pvs build/nitrofs/maps/nyleve.lit build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
+build/nitrofs/textures/skaarj.bin: prebuilt/skaarj103.bin
+	mkdir -p $(@D)
+	cp $< $@
+build/campaign.o build/main.o: prebuilt/skaarj103.h source/campaign.h source/attack_timing.h
+build/campaign.o: source/navigation.h source/pursuit.h prebuilt/navigation126.h
+build/main.o: source/pose_transition.h
+build/campaign.o: source/skaarj.h source/creatures.h
+build/nitrofs/textures/mips.bin: tools/texture124.py build/nitrofs/maps/nyleve.fx prebuilt/vortex64.bin
+	python3 tools/texture124.py
+build/main.o: source/world_mips.h source/mip_level.h
+build/nitrofs/maps/combat.bin: prebuilt/combat127.bin
+	cp $< $@
+NITRO_DEPS := build/nitrofs/maps/combat.bin build/nitrofs/textures/mips.bin build/nitrofs/textures/skaarj.bin $(VX64) build/nitrofs/weapons/weapon64.bin build/nitrofs/maps/nyleve.sky build/nitrofs/maps/nyleve.fx build/nitrofs/maps/nyleve.models build/nitrofs/maps/nyleve.pvs build/nitrofs/maps/nyleve.lit build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
 endif
 ifneq ($(wildcard build/vortex_props.h),)
 CFLAGS_ARM += -DHAVE_VORTEX_PROPS
 CHARACTER_HEADER := build/character_strips.h
-build/main.o: $(CHARACTER_HEADER)
+build/main.o: $(CHARACTER_HEADER) source/model_budget.h source/enemy_budget.h prebuilt/enemy_lod.h
 $(CHARACTER_HEADER): build/vortex_props.h build/vortex_debris.h build/dispersion_assets.h tools/prepare_character_strips.py tools/triangle_strips.py
 	python3 tools/prepare_character_strips.py
 endif
@@ -117,7 +129,8 @@ build/main.o: build/vortex_effects.h
 endif
 ifneq ($(wildcard build/vortex_debris.h),)
 CFLAGS_ARM += -DHAVE_DEBRIS
-build/main.o: build/vortex_debris.h
+build/campaign.o: source/loot.h
+build/main.o: build/vortex_debris.h prebuilt/wood128.h source/object_lighting.h
 endif
 ifneq ($(wildcard build/procedural_textures.h),)
 CFLAGS_ARM += -DHAVE_PROCEDURAL_TEXTURES
@@ -175,69 +188,35 @@ symbols: build/unreal-ds.elf
 	$(WONDERFUL_TOOLCHAIN)/toolchain/gcc-arm-none-eabi/bin/arm-none-eabi-nm -S --defined-only $< > build/symbols.txt
 docker-symbols: $(CHARACTER_HEADER) $(STRIP_HEADER) $(MUSIC_FILES) $(SFX_FILES) $(SFX_HEADER)
 	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/work" -w /work $(SDK_IMAGE) make symbols
-test:
+.PHONY: test-enemy-budget
+test-enemy-budget:
+	@mkdir -p build
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/enemy_budget_test.c -o build/enemy_budget_test
+	build/enemy_budget_test
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/world_budget93_test.c source/scene.c -lm -o build/world_budget93_test
+	build/world_budget93_test
+.PHONY: test-fixtures test-sanitize
+test-fixtures:
+	@for file in package_data.h bsp_data.h weapons.h textures.h surface_detail_assets.h \
+	    nitrofs/maps/vortex.uds nitrofs/maps/nyleve.uds audio/soundbank.bin; do \
+	    test -s build/$$file || { echo "Missing build/$$file. Run python3 rebuild.py 130 --inputs inputs.zip first." >&2; exit 1; }; \
+	done
+	python3 tests/dense_maps.py
+test-sanitize: test-fixtures
+	CC="$(CC)" sh tests/sanitize.sh
+test: test-enemy-budget test-sanitize build/nitrofs/textures/mips.bin build/nitrofs/textures/menu.bin
 	sh tests/save_game_test.sh
-ifneq ($(wildcard build/audio/soundbank.bin),)
 	python3 tests/sfx8_test.py
 	python3 tests/music8_test.py
-endif
-	@mkdir -p build
-	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/ambient_test.c -o build/ambient_test
-	./build/ambient_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/world.c tests/world_test.c -lm -o build/world_test
-	./build/world_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/package.c tests/package_test.c -o build/package_test
-	./build/package_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c tests/scene_test.c -lm -o build/scene_test
-	./build/scene_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -DRENDER_CPU_CULL=0 -Isource source/scene.c tests/render_options_test.c -lm -o build/render_options_off
-	./build/render_options_off
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -DRENDER_CPU_CULL=1 -Isource source/scene.c tests/render_options_test.c -lm -o build/render_options_on
-	./build/render_options_on
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/mirror.c tests/mirror_test.c -lm -o build/mirror_test
-	./build/mirror_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/combat.c tests/combat_test.c -lm -o build/combat_test
-	./build/combat_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/dispersion.c tests/dispersion_test.c -o build/dispersion_test
-	./build/dispersion_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/map_file.c tests/map_file_test.c -lm -o build/map_file_test
-	./build/map_file_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/map_file.c tests/portal_test.c -lm -o build/portal_test
-	./build/portal_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/map_file.c tests/model_visibility_test.c -lm -o build/model_visibility_test
-	./build/model_visibility_test
-	$(CC) -std=c11 -Wall -Wextra -Werror -fmax-errors=3 -Isource tests/prop_detail_test.c -o build/prop_detail_test
-	./build/prop_detail_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/player.c tests/player_test.c -lm -o build/player_test
-	./build/player_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/player.c source/movers.c tests/movers_test.c -lm -o build/movers_test
-	./build/movers_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c tests/campaign_test.c -lm -o build/campaign_test
-	./build/campaign_test
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c tests/vortex_logic_test.c -lm -o build/vortex_logic_test
-	./build/vortex_logic_test
-ifneq ($(wildcard build/nitrofs/maps/vortex.pvs),)
-	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c tests/vortex_events.c -lm -o build/vortex_events
-	./build/vortex_events
-endif
 	python3 tests/surface_detail_test.py
 	python3 tests/texture_alpha_test.py
 	python3 tests/fire_texture_test.py
 	python3 tests/mirror_material_test.py
 	python3 tests/quad_pack_test.py
 	python3 tests/mesh_lod_test.py
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource source/scene.c tests/quad_scene_test.c -lm -o build/quad_scene_test
-	./build/quad_scene_test
-ifneq ($(wildcard build/bsp_data.h),)
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource -Ibuild source/scene.c tests/scene_integration.c -lm -o build/scene_integration
-	./build/scene_integration
-endif
-ifneq ($(wildcard build/textures.h),)
-ifneq ($(wildcard build/weapons.h),)
-	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fmax-errors=3 -fsanitize=address,undefined -Isource -Ibuild tests/asset_budget.c -o build/asset_budget
-	./build/asset_budget
-endif
-endif
+	python3 tests/nyleve_textures.py
+	python3 tests/vortex64_test.py
+	python3 tests/texture124.py
 inspect:
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -fmax-errors=3 -Isource source/package.c tools/inspect_package.c -o build/inspect_package
@@ -249,3 +228,8 @@ clean:
 test-lighting: build/nitrofs/maps/vortex.lit
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c tests/lighting_test.c -lm -o build/lighting_test
 	./build/lighting_test
+
+.PHONY: test-gameplay
+test-gameplay:
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c source/save_game.c tests/gameplay113.c -lm -o build/gameplay113
+	build/gameplay113

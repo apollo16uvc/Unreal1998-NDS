@@ -88,6 +88,8 @@ void automag_select(Combat *b) {
 }
 
 static int mag_fire(Combat *b,unsigned state) {
+    if(!b->ammo[1]){mag_anim(b,MAG_SWAY);return 0;}
+    if(state!=MAG_ALT_SHOT)b->shot_alt=0;
     b->ammo[1]--;b->mag_clip++;b->shots++;b->flash=3;
     mag_anim(b,state);
     return 1;
@@ -98,12 +100,14 @@ int automag_tick(Combat *b,int fire,int alternate,int change) {
     if(b->flash)b->flash--;
     if(b->beam_life)b->beam_life--;
     if(b->impact_life)b->impact_life--;
+    if(!b->ammo[1] && (b->owned&1) && (b->mag_state==MAG_SWAY || b->mag_state==MAG_TWIDDLE))
+        change=1;
     if(change && (b->owned&1) && b->mag_state!=MAG_DOWN){
         mag_anim(b,MAG_DOWN);return 0;
     }
     if(b->mag_state==MAG_SWAY || b->mag_state==MAG_TWIDDLE){
         if(fire && b->ammo[1])return mag_fire(b,MAG_SHOOT);
-        if(alternate && b->ammo[1]){mag_anim(b,MAG_ALT_TURN);return 0;}
+        if(alternate && b->ammo[1]){b->shot_alt=4;mag_anim(b,MAG_ALT_TURN);return 0;}
         if(++b->idle_timer==90){
             b->idle_timer=0;b->idle_random=b->idle_random*1664525u+1013904223u;
             if((b->idle_random>>16)>=52429)mag_anim(b,MAG_TWIDDLE);

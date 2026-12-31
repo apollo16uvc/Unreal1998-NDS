@@ -139,9 +139,12 @@ static int probe_gather(ModelProbe *q,const Scene *s,const WorldLighting *l,cons
     return sum!=0;
 }
 
+static inline int probe_moved(const ModelProbe *q,const int32_t *p,int step) {
+    return q->state==PROBE_EMPTY || abs(p[0]-q->anchor[0])>=step ||
+           abs(p[1]-q->anchor[1])>=step || abs(p[2]-q->anchor[2])>=step;
+}
 static inline int probe_stale(const ModelProbe *q,const int32_t *p) {
-    return q->state==PROBE_EMPTY || abs(p[0]-q->anchor[0])>=PROBE_STEP ||
-           abs(p[1]-q->anchor[1])>=PROBE_STEP || abs(p[2]-q->anchor[2])>=PROBE_STEP;
+    return probe_moved(q,p,PROBE_STEP);
 }
 
 static inline void probe_changed(ModelProbe *q,unsigned tick) {
@@ -176,7 +179,7 @@ static unsigned probe_evaluate(ModelProbe *q,const WorldLighting *l,unsigned tic
 
 static unsigned model_light(ModelProbe *q,const Scene *s,const WorldLighting *l,
                             const int32_t *p,unsigned tick,unsigned fill) {
-    if(probe_stale(q,p)){
+    if(probe_moved(q,p,l->probe_step?l->probe_step:PROBE_STEP)){
         probe_gather(q,s,l,p);
         probe_changed(q,tick);
     }

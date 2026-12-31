@@ -84,16 +84,36 @@ static void flash_mark(FlashLighting *l,const Scene *s,unsigned slot){
     }
 }
 
+/* Compare only when all eight mask bits are in use. The flashlight
+ * keeps its spot. Equal scores keep their original, stable slot order. */
+static inline unsigned flash_score(const SceneCamera *eye,const int32_t *p,
+                                  const uint8_t rgb[3],unsigned radius,unsigned moving){
+    if(moving==2)return UINT32_MAX;
+    unsigned distance=0;
+    for(int k=0;k<3;k++)distance+=abs(eye->position[k]-p[k]);
+    unsigned power=rgb[0]+2*rgb[1]+rgb[2];
+    return power*radius*2048/(radius+distance);
+}
 /* Keep the exact position for the light calculation. A loose bounding
  * box lets a moving bolt or flare travel without rebuilding every mask
  * on every tick. Never reuse that box across a zone boundary. */
-static void flash_add(FlashLighting *l,const Scene *s,uint64_t visible,
+static void flash_add(FlashLighting *l,const Scene *s,const SceneCamera *eye,uint64_t visible,
                       const int32_t *p,const uint8_t rgb[3],unsigned radius,
                       unsigned moving,unsigned *count,int *dirty){
-    if(*count==FLASH_LIMIT)return;
     if(l->units==56129)radius=(radius*56129+120519)/241038;
-    Flash *f=&l->lights[*count];
-    int fresh=*count>=l->count || f->radius!=radius || f->moving!=moving;
+    unsigned slot=*count;
+    if(slot==FLASH_LIMIT){
+        if(!eye)return;
+        unsigned lowest=flash_score(eye,p,rgb,radius,moving);
+        for(unsigned j=0;j<FLASH_LIMIT;j++){
+            const Flash *old=l->lights+j;
+            unsigned score=flash_score(eye,old->p,old->rgb,old->radius,old->moving);
+            if(score<lowest){lowest=score;slot=j;}
+        }
+        if(slot==FLASH_LIMIT)return;
+    }
+    Flash *f=&l->lights[slot];
+    int fresh=slot>=l->count || f->radius!=radius || f->moving!=moving;
     if(fresh || memcmp(f->p,p,sizeof(f->p))){
         unsigned zone=campaign_zone(s,p);
         if(!zone || !(visible&(UINT64_C(1)<<zone)))return;
@@ -109,19 +129,26 @@ static void flash_add(FlashLighting *l,const Scene *s,uint64_t visible,
         memcpy(f->p,p,sizeof(f->p));
     }else if(!(visible&(UINT64_C(1)<<f->zone)))return;
     memcpy(f->rgb,rgb,3);
-    (*count)++;
+    if(slot==*count)(*count)++;
 }
 
-static void flash_tick(FlashLighting *l,const Campaign *c,uint64_t visible,
+static void flash_tick(FlashLighting *l,Campaign *c,uint64_t visible,
                        const Combat *weapon,const SceneCamera *eye){
     if(!l->mask)return;
     const Scene *s=&c->map->scene;
     unsigned count=0;
     int dirty=0;
+    int32_t spot[3];
+    unsigned power_beam=eye?campaign_beam(c,eye,spot):0;
+    if(power_beam){
+        /* FlashLightBeam hue 33, saturation 142, LightRadius 7 (200 UU). */
+        uint8_t lamp[3]={power_beam*26/250,power_beam*22/250,power_beam*17/250};
+        flash_add(l,s,eye,visible,spot,lamp,735,2,&count,&dirty);
+    }
     for(unsigned i=0;i<32;i++){
         const CampaignEffect *e=c->effects+i;
         if(!e->life || e->life>42 || (e->kind!=ACTOR_EXPLOSION && e->kind!=FX_BLAST_ALT))continue;
-        flash_add(l,s,visible,e->position,flash_palette[42-e->life],FLASH_RADIUS,0,&count,&dirty);
+        flash_add(l,s,eye,visible,e->position,flash_palette[42-e->life],FLASH_RADIUS,0,&count,&dirty);
     }
     /* Use the same cadence and blue-white hue as the arc halo. The
      * lower deck strip is fixed. The two chair arcs retract below the
@@ -132,23 +159,30 @@ static void flash_tick(FlashLighting *l,const Campaign *c,uint64_t visible,
         const int32_t lower[3]={-9757,-5061,2295};
         /* Zone 9 has only large boundary quads. The closest wall is
          * 1235 units away and the back wall corners start at 2753. */
-        flash_add(l,s,visible,lower,rgb,4*FLASH_RADIUS,0,&count,&dirty);
+        flash_add(l,s,eye,visible,lower,rgb,4*FLASH_RADIUS,0,&count,&dirty);
     }
     if(visible&(UINT64_C(1)<<7))for(unsigned i=0;i<l->arcs;i++){
         const MoverState *m=&c->movers.states[l->arc[i]];
         if(!m->active && !m->key)continue;
         int32_t center[3];
         for(int k=0;k<3;k++)center[k]=(m->bounds.low[k]+m->bounds.high[k])/2;
-        flash_add(l,s,visible&(UINT64_C(1)<<7),center,rgb,FLASH_RADIUS,0,&count,&dirty);
+        flash_add(l,s,eye,visible&(UINT64_C(1)<<7),center,rgb,FLASH_RADIUS,0,&count,&dirty);
     }
-    /* Preserve scripted sources first. Reserve the next slots for
-     * persistent flares and the pistol before transient bolts and hits. */
-    for(unsigned i=0;i<32 && count<FLASH_LIMIT;i++){
+    /* Visit every emitter even when the initial slots have filled. */
+    for(unsigned i=0;i<32;i++){
         const CampaignDebris *d=&c->debris[i];
         if(d->kind!=5 || !d->life || d->life>585)continue;
         int32_t p[3];
         for(int j=0;j<3;j++)p[j]=d->position[j]/65536;
-        flash_add(l,s,visible,p,flare_rgb,FLARE_RADIUS,1,&count,&dirty);
+        flash_add(l,s,eye,visible,p,flare_rgb,FLARE_RADIUS,1,&count,&dirty);
+    }
+    /* The Automag flash lasts three simulation ticks. Use the same
+     * moving muzzle and zone filtering as the Dispersion Pistol. */
+    if(weapon && eye && !c->dead && weapon->weapon==1 && (weapon->owned&2) && weapon->flash>0){
+        int32_t p[3];campaign_muzzle(c,eye,p);
+        unsigned power=weapon->flash>3?3:(unsigned)weapon->flash;
+        uint8_t glow[3]={power*6,power*4,power*2};
+        flash_add(l,s,eye,visible,p,glow,MUZZLE_RADIUS,1,&count,&dirty);
     }
     if(weapon && eye && !c->dead && !weapon->weapon && (weapon->owned&1)){
         unsigned stage=0,power=0;
@@ -165,26 +199,26 @@ static void flash_tick(FlashLighting *l,const Campaign *c,uint64_t visible,
             int32_t p[3];campaign_muzzle(c,eye,p);
             uint8_t glow[3];
             for(int k=0;k<3;k++)glow[k]=(bolt_rgb[stage][k]*power+32)>>6;
-            flash_add(l,s,visible,p,glow,MUZZLE_RADIUS,1,&count,&dirty);
+            flash_add(l,s,eye,visible,p,glow,MUZZLE_RADIUS,1,&count,&dirty);
         }
     }
-    for(unsigned i=0;i<12 && count<FLASH_LIMIT;i++){
+    for(unsigned i=0;i<12;i++){
         const CampaignProjectile *bolt=c->projectiles+i;
         if(!bolt->life)continue;
         unsigned stage=(bolt->charged>>1)&7;
         int32_t p[3];
         for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
         static const uint8_t rocket_rgb[3]={21,10,3},sting_rgb[3]={4,16,5};
-        const uint8_t *color=bolt->charged==NY_ROCKET?rocket_rgb:
+        const uint8_t *color=(bolt->charged&NY_ROCKET)?rocket_rgb:
                              bolt->charged==NY_STING?sting_rgb:bolt_rgb[stage<5?stage:0];
-        flash_add(l,s,visible,p,color,BOLT_RADIUS,1,&count,&dirty);
+        flash_add(l,s,eye,visible,p,color,BOLT_RADIUS,1,&count,&dirty);
     }
-    for(unsigned i=0;i<4 && count<FLASH_LIMIT;i++){
+    for(unsigned i=0;i<4;i++){
         const ImpactLight *hit=&c->impacts[(c->impact_cursor-1-i)&3];
         unsigned age=c->ticks-hit->born;
         if(!hit->active || age>=42)continue;
         unsigned palette=hit->stage<3?hit->stage:3;
-        flash_add(l,s,visible,hit->position,impact_rgb[palette][age],HIT_RADIUS,0,&count,&dirty);
+        flash_add(l,s,eye,visible,hit->position,impact_rgb[palette][age],HIT_RADIUS,0,&count,&dirty);
     }
     if(count && (dirty || count!=l->count)){
         memset(l->mask,0,s->triangle_count);
@@ -193,6 +227,13 @@ static void flash_tick(FlashLighting *l,const Campaign *c,uint64_t visible,
     l->count=count;
 }
 
+/* Normalize before rounding. NyLeve's shortest lights cover only 86
+ * units. Dropping eight distance bits first made the first 16 units flat.
+ * For an in-range sample, d * scale is at most 4096*919^2 + radius^2/2. */
+static inline unsigned flash_level(const FlashLighting *l,const Flash *f,unsigned d){
+    if(d>(unsigned)f->radius*f->radius)return 0;
+    return l->falloff[(d*f->scale)>>24];
+}
 static inline unsigned flash_color(const FlashLighting *l,unsigned mask,int x,int y,int z,
                                    unsigned color){
     unsigned r=32,g=32,b=32;
@@ -201,9 +242,8 @@ static inline unsigned flash_color(const FlashLighting *l,unsigned mask,int x,in
         const Flash *f=l->lights+__builtin_ctz(bit);
         mask-=bit;
         int dx=x-f->p[0],dy=y-f->p[1],dz=z-f->p[2];
-        unsigned d=(unsigned)(dx*dx)+(unsigned)(dy*dy)+(unsigned)(dz*dz);
-        if(d>(unsigned)f->radius*f->radius)continue;
-        unsigned level=l->falloff[((d>>8)*f->scale)>>16];
+        unsigned d=(unsigned)dx*dx+(unsigned)dy*dy+(unsigned)dz*dz;
+        unsigned level=flash_level(l,f,d);
         r+=level*f->rgb[0];g+=level*f->rgb[1];b+=level*f->rgb[2];
     }
     r=(color&31)+(r>>6);g=((color>>5)&31)+(g>>6);b=(color>>10)+(b>>6);

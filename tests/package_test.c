@@ -1,4 +1,5 @@
 #include "package.h"
+#include "package_data.h"
 #include <assert.h>
 #include <limits.h>
 #include <stdio.h>
@@ -24,20 +25,19 @@ int main(void) {
     assert(!package_compact(bad,sizeof(bad),&at,&out));
     Package p;
     assert(!package_open(&p,NULL,0));
-    /* A real version-61 package is an optional integration fixture. */
-    FILE *f=fopen("../unreal-engine-reference/Engine/Maps/Entry.unr","rb");
-    if (f) {
-        assert(!fseek(f,0,SEEK_END)); long n=ftell(f); assert(n>0); rewind(f);
-        uint8_t *data=malloc((size_t)n); assert(data);
-        assert(fread(data,1,(size_t)n,f)==(size_t)n); fclose(f);
+    /* Mutate a private copy of the version-61 package staged for the ROM. */
+    {
+        const size_t n=sizeof(package_data);
+        uint8_t *data=malloc(n);assert(data);
+        memcpy(data,package_data,n);
         assert(package_open(&p,data,(size_t)n));
         assert(p.names==76 && p.exports==31 && p.imports==14);
         PackageExport e;
         assert(package_export(&p,29,&e));
         assert(!strcmp(package_name(&p,(uint32_t)e.name),"PlayerStart0"));
-        for (long i=0;i<n;i++) assert(!package_open(&p,data,(size_t)i));
+        for (size_t i=0;i<n;i++) assert(!package_open(&p,data,(size_t)i));
         /* Mutations exercise bounds and index validation under sanitizers. */
-        for (long i=0;i<n;i++) {
+        for (size_t i=0;i<n;i++) {
             uint8_t original=data[i]; data[i]^=255;
             if (package_open(&p,data,(size_t)n)) {
                 for (uint32_t j=0;j<p.exports;j++) {
@@ -49,6 +49,6 @@ int main(void) {
         }
         free(data);
         puts("PASS: real Entry.unr tables, all truncations, byte mutations");
-    } else puts("SKIP: optional Entry.unr integration fixture unavailable");
+    }
     puts("PASS: compact integer limits and malformed encodings");
 }

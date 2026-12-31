@@ -20,7 +20,7 @@ int main(void){
  assert(!scene_box_occluded(&slab,eye,target,extent)); /* Centre hit is insufficient. */
  eye[2]=-110;assert(!scene_box_occluded(&slab,eye,target,extent));
  puts("PASS convex-cell occlusion: opaque wall, visible box edges and eye inside solid");
- MapFile map;assert(map_file_load(&map,"build/campaign/vortex/Vortex2.uds"));
+ MapFile map;assert(map_file_load(&map,"build/nitrofs/maps/vortex.uds"));
  unsigned rejected=0,poses=0;
  for(unsigned place=0;place<map.actor_count;place++) {
   if(map.actors[place].type!=ACTOR_TRIGGER && map.actors[place].type!=ACTOR_HEALTH)continue;

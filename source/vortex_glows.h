@@ -8,7 +8,7 @@ typedef struct { int16_t p[3];uint16_t radius; } LampDef;
 #include "../prebuilt/nyleve_glows.h"
 #include "vortex_glow_trace.h"
 enum { NY_CORONAS=sizeof(ny_coronas)/sizeof(*ny_coronas), CORONA_COUNT=sizeof(corona_defs)/sizeof(*corona_defs),
-       LAMP_COUNT=sizeof(lamp_defs)/sizeof(*lamp_defs), GLOW_LIMIT=12,
+       LAMP_COUNT=sizeof(lamp_defs)/sizeof(*lamp_defs), GLOW_LIMIT=16,
        MAT_LAMPS=42, MAT_ARC=FLASH_ARC_MATERIAL };
 static int glow_textures[2];
 static unsigned glow_last_tick;
@@ -57,9 +57,27 @@ static int glow_clear(const int32_t point[3],int owner){
 }
 /* PC-style lens persistence. The emitter still needs line of sight to
  * gain brightness. Only the residual image survives a blocked ray. */
-static int glow_level(int level,int clear,int delta,int peak){
-    level+=clear?delta:-2*delta;
-    return level<0?0:level>peak?peak:level;
+typedef struct {
+    int32_t p[3];
+    int depth,radius,mask,alpha,color,residual;
+    unsigned score,bit;
+} GlowCandidate;
+static GlowCandidate candidates[GLOW_LIMIT];
+static unsigned candidate_count;
+static void glow_offer(const int32_t p[3],int depth,int radius,int mask,int alpha,
+                       int color,int residual,unsigned bit){
+    if(alpha<1)return;
+    unsigned score=alpha*(unsigned)radius*256/depth;
+    if(bit&glow_mask)score+=score/8;
+    unsigned j=candidate_count;
+    if(j==GLOW_LIMIT && score<=candidates[j-1].score)return;
+    if(j<GLOW_LIMIT)candidate_count++;
+    else j--;
+    while(j && score>candidates[j-1].score){
+        candidates[j]=candidates[j-1];
+        j--;
+    }
+    candidates[j]=(GlowCandidate){{p[0],p[1],p[2]},depth,radius,mask,alpha,color,residual,score,bit};
 }
 static void glow_draw(GlowView *view,const int32_t p[3],int depth,int radius,int mask,int alpha,int color,int residual){
     if(!view->remaining || !glow_textures[mask] || alpha<1)return;
@@ -82,8 +100,7 @@ static void glow_draw(GlowView *view,const int32_t p[3],int depth,int radius,int
     int32_t lens[3];
     for(int k=0;k<3;k++)lens[k]=p[k]+(eye[k]-p[k])*shift/4096;
     radius=(radius*(4096-shift)+2048)/4096;
-    unsigned id=40+view->remaining;
-    sprite_quad(lens,radius,glow_textures[mask],alpha,id,color,64,object_fog(p));
+    sprite_quad(lens,radius,glow_textures[mask],alpha,color,64,object_fog(p));
     view->remaining--;
 }
 static void glow_arc(GlowView *view,const int16_t *a,const int16_t *b,int owner){
@@ -121,7 +138,7 @@ static void glow_arc(GlowView *view,const int16_t *a,const int16_t *b,int owner)
     glEnable(GL_TEXTURE_2D);
     glBindTexture(0,glow_textures[1]);
     glColor(RGB15(14,17,31));
-    glPolyFmt(object_fog(edge[1])|POLY_ALPHA(arc_power(campaign.ticks))|POLY_CULL_NONE|POLY_ID(40+view->remaining));
+    glPolyFmt(object_fog(edge[1])|POLY_ALPHA(arc_power(campaign.ticks))|POLY_CULL_NONE|POLY_ID(8+fx_polygons-FX_BASE));
     glBegin(GL_QUADS);
     for(int j=1;j<=3 && view->remaining;j++){
         if(!(visible&(1u<<j)) || !fx_reserve(1,4))continue;
@@ -136,25 +153,23 @@ static void glow_arc(GlowView *view,const int16_t *a,const int16_t *b,int owner)
     }
     glEnd();
 }
-static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
-    glow_mask=glow_lamps=glow_arcs=0;
-    if(!glow_textures[0] || !glow_textures[1])return;
+/* Resolve visibility once, before world selection. Only the visible
+ * shortlist needs geometry. Arcs are submitted after material discovery. */
+static __attribute__((noinline)) unsigned glow_prepare(void){
+    candidate_count=glow_lamps=glow_arcs=0;
+    if(!glow_textures[0] || !glow_textures[1])return 0;
     static unsigned generation;
     if(generation!=scene_generation || campaign.ticks<glow_last_tick){
         generation=scene_generation;
+        glow_mask=0;
         memset(corona_fade,0,sizeof(corona_fade));
         memset(lamp_fade,0,sizeof(lamp_fade));
     }
     unsigned delta=campaign.ticks-glow_last_tick;
     glow_last_tick=campaign.ticks;
-    if(delta>20)delta=20;
+    if(delta>5)delta=5;
     GlowView view;
     scene_axes(&retail_camera,view.f,view.r,view.u);
-    /* Existing effects have first claim. Spend only otherwise idle slots. */
-    view.remaining=GLOW_LIMIT;
-    while(view.remaining && (geometry+fx_polygons+view.remaining>SCENE_DRAW_LIMIT ||
-          vertices+fx_vertices+4*view.remaining>SCENE_VERTEX_LIMIT ||
-          fx_polygons+view.remaining>56 || fx_vertices+4*view.remaining>224))view.remaining--;
     for(unsigned i=0;i<(current_map?NY_CORONAS:CORONA_COUNT);i++){
         const CoronaDef *def=(current_map?ny_coronas:corona_defs)+i;
         if(def->slot>=loaded_map.actor_count)continue;
@@ -167,58 +182,84 @@ static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
          * into the mounting surface. Depth still clips the billboard. */
         if(depth)glow_front(p,depth,current_map?3:12);
         int clear=depth && glow_clear(p,-1);
-        corona_fade[i]=level=glow_level(level,clear,delta,20);
-        if(!depth || !view.remaining || !level)continue;
+        corona_fade[i]=level=lens_step(level,clear,delta,20);
+        if(!depth || !level)continue;
 
-        int alpha=level*30/20;
-        if(depth>bsp_scene.far_clip-640)alpha=alpha*(bsp_scene.far_clip-depth)/640;
-        if(alpha<1)continue;
-        glow_draw(&view,p,depth,(depth-12)*def->radius/137,def->mask,alpha,def->color,!clear);
-        glow_mask|=1u<<i;
+        unsigned fade=lens_gain(level,20);
+        fade=fade*lens_gain(bsp_scene.far_clip-depth,1024)/256;
+        fade=fade*lens_gain(depth-48,128)/256;
+        int alpha=(fade*30+128)/256;
+        glow_offer(p,depth,(depth-12)*def->radius/137,def->mask,alpha,def->color,!clear,1u<<i);
     }
-    if(current_map)return;
-    for(unsigned j=0;j<visible_mover_count && view.remaining;j++){
-        const MoverDef *m=&loaded_map.movers[visible_movers[j]];
-        if(m->count<2 || loaded_map.mover_triangles[m->first].material!=MAT_ARC)continue;
-        const int16_t *t=campaign.movers.triangles[m->first];
-        const int16_t *q=campaign.movers.triangles[m->first+1];
-        int16_t a[3],b[3];
-        for(int k=0;k<3;k++){
-            a[k]=(t[k]+t[k+3])/2;
-            b[k]=(t[k+6]+q[k+6])/2;
+    if(!current_map){
+        /* A fixture can survive even if its own surface batch was trimmed. */
+        for(unsigned i=0;i<LAMP_COUNT;i++){
+            const LampDef *lamp=lamp_defs+i;
+            int32_t p[3]={lamp->p[0],lamp->p[1],lamp->p[2]};
+            int d=glow_depth(&view,p);
+            if(!d || d>=3600){lamp_fade[i]=0;continue;}
+            /* Lamp anchors are the centres of solid fittings. Trace to
+             * the near face of their bounding box plus a rounding margin. */
+            int span=1;
+            for(int k=0;k<3;k++){
+                int n=abs(p[k]-retail_camera.position[k]);
+                if(n>span)span=n;
+            }
+            glow_front(p,d,(lamp->radius+4)*d/span+2);
+            int clear=glow_clear(p,-1);
+            lamp_fade[i]=lens_step(lamp_fade[i],clear,delta,16);
+            if(!lamp_fade[i])continue;
+            int radius=lamp->radius*6+d/18;
+            if(radius>d/4)radius=d/4;
+            unsigned fade=lens_gain(lamp_fade[i],16)*lens_gain(3600-d,1200)/256;
+            int alpha=(14*fade+128)/256;
+            glow_offer(p,d,radius,1,alpha,RGB15(31,23,17),!clear,0);
         }
-        glow_arc(&view,a,b,m->actor);
     }
-    if(materials&2){
-        /* Centerline of the static crossed strips on the lower deck. */
-        static const int16_t a[]={-10056,-5425,2295},b[]={-9459,-4697,2295};
-        glow_arc(&view,a,b,-1);
-    }
-    /* A fixture can survive even if its own surface batch was trimmed. */
-    for(unsigned i=0;i<LAMP_COUNT;i++){
-        if(!view.remaining && !lamp_fade[i])continue;
-        const LampDef *lamp=lamp_defs+i;
-        int32_t p[3]={lamp->p[0],lamp->p[1],lamp->p[2]};
-        int d=glow_depth(&view,p);
-        if(!d || d>=3600){lamp_fade[i]=0;continue;}
-        /* Lamp anchors are the centres of solid fittings. Trace to
-         * the near face of their bounding box plus a rounding margin. */
-        int span=1;
-        for(int k=0;k<3;k++){
-            int n=abs(p[k]-retail_camera.position[k]);
-            if(n>span)span=n;
+    unsigned demand=candidate_count;
+    if(!current_map){
+        demand+=3; /* static lower deck arc */
+        for(unsigned j=0;j<visible_mover_count;j++){
+            const MoverDef *m=&loaded_map.movers[visible_movers[j]];
+            if(m->count>=2 && loaded_map.mover_triangles[m->first].material==MAT_ARC)demand+=3;
         }
-        glow_front(p,d,(lamp->radius+4)*d/span+2);
-        int clear=glow_clear(p,-1);
-        lamp_fade[i]=glow_level(lamp_fade[i],clear,delta,16);
-        if(!view.remaining || !lamp_fade[i])continue;
-        int radius=lamp->radius*6+d/18;
-        if(radius>d/4)radius=d/4;
-        int alpha=d>2600?(3600-d)*14/1000:14;
-        alpha=alpha*lamp_fade[i]/16;
-        if(!alpha)continue;
-        glow_draw(&view,p,d,radius,1,alpha,RGB15(31,23,17),!clear);
-        glow_lamps++;
+    }
+    return demand>GLOW_LIMIT?GLOW_LIMIT:demand;
+}
+static void glow_pass(unsigned materials,unsigned geometry,unsigned vertices){
+    if(!glow_textures[0] || !glow_textures[1])return;
+    GlowView view;
+    scene_axes(&retail_camera,view.f,view.r,view.u);
+    /* Existing effects have first claim. Spend only otherwise idle slots. */
+    view.remaining=GLOW_LIMIT;
+    while(view.remaining && (geometry+fx_polygons+view.remaining>SCENE_DRAW_LIMIT ||
+          vertices+fx_vertices+4*view.remaining>SCENE_VERTEX_LIMIT ||
+          fx_polygons+view.remaining>fx_limit || fx_vertices+4*view.remaining>224))view.remaining--;
+    if(!current_map){
+        for(unsigned j=0;j<visible_mover_count && view.remaining;j++){
+            const MoverDef *m=&loaded_map.movers[visible_movers[j]];
+            if(m->count<2 || loaded_map.mover_triangles[m->first].material!=MAT_ARC)continue;
+            const int16_t *t=campaign.movers.triangles[m->first];
+            const int16_t *q=campaign.movers.triangles[m->first+1];
+            int16_t a[3],b[3];
+            for(int k=0;k<3;k++){
+                a[k]=(t[k]+t[k+3])/2;
+                b[k]=(t[k+6]+q[k+6])/2;
+            }
+            glow_arc(&view,a,b,m->actor);
+        }
+        if(materials&2){
+            /* Centerline of the static crossed strips on the lower deck. */
+            static const int16_t a[]={-10056,-5425,2295},b[]={-9459,-4697,2295};
+            glow_arc(&view,a,b,-1);
+        }
+    }
+    glow_mask=0;
+    for(unsigned i=0;i<candidate_count && view.remaining;i++){
+        const GlowCandidate *c=candidates+i;
+        glow_draw(&view,c->p,c->depth,c->radius,c->mask,c->alpha,c->color,c->residual);
+        if(c->bit)glow_mask|=c->bit;
+        else glow_lamps++;
     }
 }
 #endif

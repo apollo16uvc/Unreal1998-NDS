@@ -1,4 +1,26 @@
-# Unreal DS revision 95
+# Unreal DS revision 130
+
+R130 improves Nali retreat and threat selection, wildlife reactions and roaming, and the NyLeve Brute alarm sequence. [PC script comparisons and verification](verification/behavior130/RESULTS.md)
+
+R129 fixes frozen flare flames in NyLeve. Deployed flares now use the same eight-frame FireEffect8 loop as Vortex. [melonDS verification](verification/flare129/RESULTS.md)
+
+R128 fixes NyLeve crate debris. Wooden boxes and barrels use the nine PC wood meshes, the existing wooden-box skin and local lighting. Pottery shards use their original container skin. [melonDS comparison and tests](verification/crate128/RESULTS.md)
+
+R126 and R127 add weighted pursuit on the Vortex and NyLeve navigation networks, local obstacle avoidance and clip-based combat timing for Skaarj, Brutes, Tentacles and Mantas. [Changes and verification](verification/ai127/RESULTS.md)
+
+R124 adds filtered 32×32 and 16×16 mipmaps for selected Vortex and NyLeve surfaces and 32×32 mipmaps for distant castle masonry. Close views retain the 64×64 tiles. The renderer uses discrete levels with separate switching distances on approach and retreat. [Texture comparisons and VRAM measurements](verification/texture124/RESULTS.md)
+
+R123 combines the requested R122 atmosphere changes and R123 model lighting. It retains the waterfall fix previously released as R122. The R122 archive and its checksum are unchanged.
+
+The four draw distances now control the sky and terrain haze together. The camera blends between daylight, caves and water. Nearby flashes follow animated meshes, weapons and movers. [Comparison captures and regression checks](verification/lighting123/RESULTS.md)
+
+R122 fixes gaps in the NyLeve waterfall when seen from the ledge and pool. [Before and after captures and regression test](verification/waterfall122/RESULTS.md)
+
+R118–R121 update world allocation, transparency, coronas and ventilation shaft lighting. [Comparison captures, limits and reproduction steps](verification/render121/RESULTS.md)
+
+Run `python3 rebuild.py 130 --inputs inputs.zip` from the project root.
+
+## Revision 95
 
 Run `python3 rebuild.py 95 --inputs inputs.zip`. [Draw distance and atmospheric fog tests](verification/distance95/RESULTS.md) cover all four presets in melonDS.
 

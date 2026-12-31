@@ -1,0 +1,19 @@
+ROM 96ef9d5b2ba62cd86c72752d7b55b5a4e56b1d9f6592965b987c37097a271b52
+ledge0 -1254 163 -485 179.7 -2.7 [5898, 5900] 223 282 808
+coverage ledge0 88 rows 932 pixels
+ledge1 -1254 163 -485 192.8 -20.7 [5898, 5900] 224 296 871
+coverage ledge1 86 rows 896 pixels
+ledge2 -1254 163 -485 157.3 -5.3 [5898, 5900] 405 485 1453
+coverage ledge2 94 rows 1209 pixels
+ledge3 -1254 163 -485 184 -17 [5898, 5900] 324 364 1124
+coverage ledge3 85 rows 843 pixels
+ledge4 -1254 163 -485 170 -18 [5898, 5900] 735 803 2431
+coverage ledge4 88 rows 956 pixels
+ledge5 -1254 163 -485 201 -15 [5898, 5900] 158 234 677
+coverage ledge5 88 rows 977 pixels
+pool 732 -3702 3772 220.5 12.6 [5898, 5900] 60 83 307
+coverage pool 132 rows 2960 pixels
+side -2000 -3700 5100 170 24 [5898, 5900] 15 52 194
+coverage side 160 rows 8306 pixels
+base -1350 -3670 5540 202 34 [5898, 5900] 22 47 182
+coverage base 160 rows 16839 pixels

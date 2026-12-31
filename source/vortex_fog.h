@@ -107,7 +107,7 @@ static inline DuctColor duct_near(DuctColor color,unsigned tick,const int32_t ey
         unsigned level=duct_pulse(tick,l)*((1400*1400-d)>>10);
         if(level>local)local=level;
     }
-    unsigned green=(mix*(5+local/48000)+8)/16;
+    unsigned green=(mix*(7+local/40000)+8)/16;
     if(color.g<green)color.g=green;
     if(color.r<green/5)color.r=green/5;
     if(color.b<green/4)color.b=green/4;

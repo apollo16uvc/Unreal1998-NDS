@@ -10,7 +10,7 @@ typedef struct {
     FlightPoint vertex[ACTOR_POINTS];
 } FlightActors;
 _Static_assert(sizeof(FlightActors)==ACTOR_ART_BYTES,"actor layout");
-static void draw_flight_actors(const FlightActors *a,unsigned frame,int flash){
+static void draw_flight_actors(const FlightActors *a,unsigned frame,int flash,int large,int small){
     // Mover37 is closed on the intro path. Its corners are all buried
     // inside masonry, so the exporter cannot test visibility at vertices.
     // Send the two exterior Tile5 triangles and let depth trim the arch.
@@ -23,6 +23,16 @@ static void draw_flight_actors(const FlightActors *a,unsigned frame,int flash){
         glPushMatrix();
         glMultMatrix4x3(&local);
         int r=p->color&31,g=(p->color>>5)&31,b=p->color>>10;
+        /* Keep the baked base. Vary nearby fixtures with the same
+         * warm phases that light the surrounding stone. */
+        for(unsigned j=0;j<sizeof(lamps66)/sizeof(*lamps66);j++){
+            const s16 *torch=lamps66[j];
+            int d=abs(p->x-torch[0])+abs(p->y-torch[1])+abs(p->z-torch[2]);
+            if(d>=2048)continue;
+            int heat=(j<2?large:small)*(2048-d)/2048;
+            r+=heat;g+=heat*2/3;
+        }
+        r=r<0?0:r>31?31:r;g=g<0?0:g>31?31:g;
         glColor(RGB15(r+flash*(31-r)/9,g+flash*(31-g)/8,b+flash*(31-b)/6));
         unsigned last=~0u;
         for(unsigned j=0;j<p->count;j++){

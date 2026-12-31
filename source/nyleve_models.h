@@ -1,5 +1,6 @@
 #ifndef NYLEVE_MODELS_H
 #define NYLEVE_MODELS_H
+#include "render_policy.h"
 /* The map pack lives only during NyLeve. Shared triangle streams retain
  * original UV seams. Offsets into the pose bank are local to the pack. */
 typedef struct {
@@ -8,12 +9,37 @@ typedef struct {
 } NyModel;
 _Static_assert(sizeof(NyModel)==24,"NyLeve descriptor");
 enum { NY_CAPACITY=NY_COUNT+3+47 };
+/* Only one map renders at a time. Every accepted instance overwrites
+ * its selection, including a return to the original full-detail mesh. */
+_Static_assert(PROP_INSTANCE_COUNT<=NY_CAPACITY,"shared enemy queue");
+static EnemyRequest threats[NY_CAPACITY];
+static const EnemyMesh *reduced_mesh[NY_CAPACITY];
+static unsigned enemy_candidates,enemy_missed;
+static int accept_enemy(const EnemyRequest *r){
+    enemy_candidates++;
+    if(r->level==ENEMY_SKIP){enemy_missed++;prop_omitted+=r->faces;return 0;}
+    const EnemyMesh *lod=r->level?r->levels+r->level-1:NULL;
+    reduced_mesh[r->instance]=lod;
+    prop_polygons+=r->faces;prop_points+=r->vertices;
+    if(r->level==ENEMY_MEDIUM || r->level==ENEMY_COMPACT)lod_medium++;
+    if(r->level==ENEMY_LOW || r->level==ENEMY_MINIMUM)lod_far++;
+    return 1;
+}
+static const EnemyMesh *ny_enemy_lods(const NyModel *m){
+    /* Match shared streams, including runtime factory copies. Never
+     * index an unrelated pose if the model pack changes. */
+    if(m->commands==24284 && m->stride==233 && m->faces==438)return brute_lods;
+    if(m->commands==3512 && m->stride==100 && m->faces==196)return tentacle_lods;
+    if(m->commands==19088 && m->stride==135 && m->faces==269)return manta_lods;
+    return NULL;
+}
 typedef struct {
+    int wood_texture;
     uint16_t state[NY_CAPACITY];
     unsigned count;
     NyModel models[NY_CAPACITY];
     uint16_t commands[NY_COMMANDS/2];
-    int16_t poses[NY_POSES/6][3];
+    int16_t poses[NY_POSES/6][3],attacks[EXTRA_POINTS][3];
     ModelProbe lights[NY_CAPACITY];
     uint64_t zones[NY_CAPACITY];
     SightRay rays[NY_CAPACITY][2];
@@ -64,6 +90,13 @@ static int ny_load(void){
         const NyModel *m=bank->models+i;
         const ActorDef *a=loaded_map.actors+m->slot;
         bank->state[i]=m->slot;
+        /* WoodFragments uses the full-size wooden box skin, including
+         * when the source was a barrel. Resolve it before loot swaps. */
+        if(a->type==ACTOR_BREAKABLE && a->data[12]==20 && m->words){
+            unsigned skin=bank->commands[m->commands/2]>>4;
+            if(skin>=NY_SKINS)goto fail;
+            bank->wood_texture=ny_textures[skin];
+        }
         if(a->type!=ACTOR_SCHOOL && a->type!=ACTOR_SWARM)continue;
         for(int j=0;j<a->data[7];j++){
             if(bank->count>=NY_CAPACITY)goto fail;
@@ -83,23 +116,46 @@ static int ny_load(void){
         NyModel *spawn=&bank->models[bank->count++];
         *spawn=bank->models[j];spawn->slot=i;spawn->export_id=a->export_index;
     }
+    fclose(f);
+    f=fopen("nitro:/maps/combat.bin","rb");
+    if(!f){ny_release();return 0;}
+    if(fread(bank->attacks,1,sizeof(bank->attacks),f)!=sizeof(bank->attacks))goto fail;
     fclose(f);return 1;
 fail:
     fclose(f);ny_release();return 0;
 }
+static int ny_fragment_texture(unsigned owner,int wood){
+    if(!current_map || !ny_ready || !ny_bank)return 0;
+    if(wood)return ny_bank->wood_texture;
+    for(unsigned i=0;i<NY_COUNT;i++){
+        const NyModel *m=ny_bank->models+i;
+        if(m->slot==owner && m->words){
+            unsigned skin=ny_bank->commands[m->commands/2]>>4;
+            return skin<NY_SKINS?ny_textures[skin]:0;
+        }
+    }
+    return 0;
+}
+// Retain the source state index while borrowing the pickup mesh and skin.
+static const NyModel *ny_display_model(NyBank *bank,unsigned i){
+    const NyModel *base=bank->models+i;
+    if(campaign.states[bank->state[i]].phase!=LOOT_RELEASED)return base;
+    unsigned model=loaded_map.actors[base->slot].data[14];
+    return model<NY_COUNT?bank->models+model:base;
+}
 static int ny_pickup(unsigned slot){
     int type=loaded_map.actors[slot].type;
-    return (type>=ACTOR_HEALTH && type<=ACTOR_WEAPON_POWERUP) || campaign.role[slot]>=ROLE_FLARE;
+    return type==ACTOR_RESERVE_AMMO || (type>=ACTOR_HEALTH && type<=ACTOR_WEAPON_POWERUP) || campaign.role[slot]>=ROLE_FLARE;
 }
 static __attribute__((noinline,target("arm"))) void ny_select(unsigned budget,unsigned vertices,
-        unsigned polys,unsigned points,uint64_t zones){
+        unsigned borrow,unsigned polys,unsigned points,uint64_t zones){
     int32_t f[3],r[3],u[3];
     scene_axes(&retail_camera,f,r,u);
     unsigned candidates=0;
     int vertical=scene_vertical_tangent();
     NyBank *bank=ny_bank;
     for(unsigned i=0;i<bank->count;i++){
-        const NyModel *m=bank->models+i;
+        const NyModel *m=ny_display_model(bank,i);
         const ActorState *a=campaign.states+ny_bank->state[i];
         int previous=bank->retained[i];bank->retained[i]=0;
         if(a->used || !a->enabled || (loaded_map.actors[m->slot].flags&ACTOR_HIDDEN))continue;
@@ -114,7 +170,7 @@ static __attribute__((noinline,target("arm"))) void ny_select(unsigned budget,un
             if(d+radius<bsp_scene.near_clip || d-radius>bsp_scene.far_clip ||
                abs(x)*4096>(d+radius)*3825+radius*4096 ||
                abs(y)*4096>(d+radius)*vertical+radius*4096)continue;
-            int moving=loaded_map.actors[m->slot].type>=ACTOR_BRUTE;
+            int moving=pushable(loaded_map.actors+m->slot) || campaign.role[m->slot]==ROLE_BODY || a->phase==LOOT_RELEASED || loaded_map.actors[m->slot].type>=ACTOR_BRUTE;
             if(!moving && bsp_scene.node_mask && d>1300 && !(bsp_scene.node_mask[256+(i>>3)]&(1u<<(i&7)))){
                 prop_occlusion_culled++;continue;
             }
@@ -137,9 +193,10 @@ static __attribute__((noinline,target("arm"))) void ny_select(unsigned budget,un
         }
         bank->rank[k]=rank;bank->list[k]=i;
     }
+    unsigned enemies=0,ordinary=0;
     for(unsigned k=0;k<candidates;k++){
         unsigned i=bank->list[k];
-        const NyModel *m=bank->models+i;
+        const NyModel *m=ny_display_model(bank,i);
         /* World occlusion and priority both precede the loan. A cheap
          * center ray and an extremity keep tall vegetation on the skyline. */
         const int32_t *p=campaign.states[ny_bank->state[i]].position;
@@ -150,13 +207,39 @@ static __attribute__((noinline,target("arm"))) void ny_select(unsigned budget,un
                 prop_occlusion_culled++;continue;
             }
         }
-        if(!model_fits(polys+m->faces,points+m->vertices,budget,vertices,0)){
+        const ActorDef *def=loaded_map.actors+m->slot;
+        const ActorState *state=campaign.states+bank->state[i];
+        if(state->health>0 && ((def->type>=ACTOR_BRUTE && def->type<=ACTOR_MANTA) ||
+            (def->type==ACTOR_SCHOOL && !def->data[10]))){
+            threats[enemies++]=(EnemyRequest){ny_enemy_lods(m),i,m->faces,m->vertices,0};
+        }else bank->list[ordinary++]=i;
+    }
+    /* The existing protected prefix is never on loan. Spend extra world
+     * slots on keeping threats present, then cap optional detail upgrades. */
+    prop_lod_saved=enemy_allocate(threats,enemies,budget,vertices,borrow,160,polys,points);
+    unsigned selected=0;
+    for(unsigned j=0;j<enemies;j++){
+        if(!accept_enemy(threats+j))continue;
+        unsigned i=threats[j].instance;
+        bank->retained[i]=1;
+        bank->list[ordinary+selected++]=i;
+    }
+    polys+=prop_polygons;points+=prop_points;
+    unsigned credit=borrow<64?borrow:64;
+    for(unsigned k=0;k<ordinary;k++){
+        unsigned i=bank->list[k];
+        const NyModel *m=ny_display_model(bank,i);
+        if(!model_fits(polys+m->faces,points+m->vertices,budget,vertices,credit)){
             prop_omitted+=m->faces;continue;
         }
         polys+=m->faces;points+=m->vertices;
         prop_polygons+=m->faces;prop_points+=m->vertices;
+        reduced_mesh[i]=NULL;
         bank->list[visible_prop_count++]=i;bank->retained[i]=1;
     }
+    memmove(bank->list+visible_prop_count,bank->list+ordinary,selected*sizeof(*bank->list));
+    visible_prop_count+=selected;
+    lod_near=visible_prop_count-lod_medium-lod_far;
 }
 #include "../prebuilt/nyleve_trim.h"
 /* Reserve complete models in selection, as in Vortex. Decide which strip
@@ -188,36 +271,105 @@ static __attribute__((noinline,target("arm"))) void ny_draw(void){
     glEnable(GL_TEXTURE_2D);
     for(unsigned k=0;k<visible_prop_count;k++){
         unsigned i=ny_bank->list[k];
-        const NyModel *m=ny_bank->models+i;
+        const NyModel *m=ny_display_model(ny_bank,i);
         const int32_t *p=campaign.states[ny_bank->state[i]].position;
         unsigned frame=m->frames==1?0:(campaign.ticks/7+i)%m->frames;
         const ActorState *state=campaign.states+ny_bank->state[i];
         int pawn=ny_pawn(loaded_map.actors[m->slot].type);
         int type=loaded_map.actors[m->slot].type;
         if(type==ACTOR_SCHOOL && m->frames==16)frame=(campaign.ticks/4+i)%8+(state->phase==NY_MELEE?8:0);
-        if(type==ACTOR_RABBIT && m->frames==16)frame=(campaign.ticks/4+i)%8+(state->phase==NY_MOVE?8:0);
+        if(type==ACTOR_RABBIT && m->frames==16){
+            int flee=state->phase==NY_FLEE;
+            frame=(campaign.ticks/(flee?3:state->phase==NY_MOVE?5:12)+i)%8+
+                  (flee || state->phase==NY_MOVE?8:0);
+        }
+        if(type==ACTOR_BIRD && m->frames>1){
+            if(state->phase==NY_DEAD || state->phase==NY_RECOVER)frame=0;
+            else if(loaded_map.actors[m->slot].data[7] && state->phase==NY_MOVE)
+                frame=(campaign.ticks/3+i)%m->frames;
+        }
         if(pawn && m->frames>=32){
             unsigned age=campaign.ticks-state->timer;
+            AttackClip attack=ny_attack(type,state->phase);
             frame=(campaign.ticks/6+i)&7;
-            if(state->phase==NY_MOVE || state->phase==NY_PATROL || state->phase==NY_HUNT ||
+            if(type==ACTOR_BRUTE && state->phase==NY_ALARM_WAIT &&
+               (unsigned)state->last_sound<loaded_map.actor_count){
+                const ActorDef *node=loaded_map.actors+state->last_sound;
+                unsigned elapsed=age+node->data[8];
+                AttackClip fire=ny_attack(type,NY_LEFT);
+                if(node->data[10] && elapsed>=ALARM_TWEEN && elapsed<ALARM_TWEEN+attack_end(fire))
+                    frame=16+attack_sample(fire,elapsed-ALARM_TWEEN,8);
+            }else if(type==ACTOR_NALI && state->phase==NY_CRINGE)
+                frame=16+((campaign.ticks+60-state->timer)/6)%8;
+            else if(type==ACTOR_NALI && state->phase==NY_FLEE)frame=8+(campaign.ticks/4)%8;
+            else if(type==ACTOR_NALI && (state->phase==NY_IDLE || state->phase==NY_FADE))
+                frame=state->phase==NY_FADE?(age/25)%8:(campaign.ticks/14)%8;
+            else if(attack.frames){
+                unsigned base=ny_melee_clip(state->phase) && m->frames>=40?32:16;
+                frame=base+attack_sample(attack,age,8);
+            }
+            else if(ny_tactical_phase(state->phase) || state->phase==NY_MOVE || (state->phase==NY_HUNT && type!=ACTOR_TENTACLE) || state->phase==NY_PATROL ||
                state->phase==NY_DODGE || state->phase==NY_ALARM)frame+=8;
-            else if(state->phase==NY_MELEE || state->phase==NY_RECOVER)frame=(m->frames>=40?32:16)+(age>=32?7:age/4);
             else if(state->phase==NY_DROP)frame=31;
-            else if(state->phase==NY_ATTACK || state->phase==NY_WINDUP)frame=16+(age>=32?7:age/4);
             else if(state->phase==NY_DEAD)frame=24+(age>=35?7:age/5);
         }
         const int16_t (*pose)[3]=ny_bank->poses+m->pose/6+frame*m->stride;
+        if(pawn && type!=ACTOR_NALI && state->health>0 && m->frames>=32){
+            unsigned group=frame/8;
+            int extra=ny_extra_pose(type,state->phase,m->stride);
+            if(extra>=0){
+                pose=ny_bank->attacks+extra+(frame%8)*m->stride;
+                group=5+extra;
+            }
+            pose=pose_transition(scene_generation,ny_bank->state[i],campaign.ticks,
+                                 group,group>=2?state->timer:0,pose,m->stride);
+        }
         unsigned color=model_light(ny_bank->lights+i,&bsp_scene,&lighting,p,campaign.ticks,
                                    ny_pickup(m->slot)?12:7);
-        if(flashes.count)color=flash_model(&flashes,&bsp_scene,p,color);
-        glPushMatrix();glTranslate3f32(p[0],p[1],p[2]);
-        if(pawn || type==ACTOR_BIRD || type==ACTOR_RABBIT || type==ACTOR_SCHOOL || type==ACTOR_SWARM)glRotateYi(8192-state->yaw);
-        if(type==ACTOR_FLYING_BODY && state->phase==NY_MOVE)glRotateXi((campaign.ticks-state->timer)*667);
+        if(state->phase==LOOT_RELEASED && loaded_map.actors[ny_bank->models[i].slot].data[13]==LOOT_FLASHLIGHT)
+            color=RGB15(14,29,31);
+        int fading=type==ACTOR_NALI && state->phase==NY_FADE && campaign.ticks-state->timer>=486;
+        if(fading)color=RGB15(31,31,31);
+        int lift=0;
+        if(pawn && state->phase==NY_DEAD && type!=ACTOR_TENTACLE)
+            lift=corpse_offset(pose,m->stride,6);
+        if(type==ACTOR_TENTACLE && state->phase==NY_DROP)
+            lift=corpse_offset(pose,m->stride,4);
+        MeshLight field={.base=color};
+        if(!fading && flashes.count){
+            int32_t origin[3]={p[0],p[1]+lift,p[2]};
+            mesh_lights(&field,&flashes,&bsp_scene,p,origin,m->radius*7/4+3,color);
+        }
+        int scale_y=4096;
+        glPushMatrix();glTranslate3f32(p[0],p[1]+lift,p[2]);
+        if(pawn && state->health>0){
+            /* Recoil uses the impact lifetime without changing attack timers. */
+            for(unsigned k=0;k<32;k++){
+                const CampaignDebris *hit=campaign.debris+k;
+                if(hit->life && hit->kind==4 && hit->owner==m->slot){
+                    mesh_rotate(&field,0,hit->life*(hit->position[1]/65536>p[1]?80:40));
+                    break;
+                }
+            }
+        }
+        if(type==ACTOR_FRUIT){
+            int growth=fruit_amount(loaded_map.actors+m->slot,state,campaign.ticks);
+            scale_y=1024+growth*3072/29;
+            glScalef32(4096,scale_y,4096);
+        }
+        if(type==ACTOR_SEAWEED)mesh_rotate(&field,2,sinLerp((campaign.ticks*63+i*1103)&32767)/6);
+        if((type==ACTOR_BIRD && state->phase==NY_DEAD) ||
+           (type==ACTOR_SCHOOL && state->phase==NY_DROP))mesh_rotate(&field,2,8192);
+        if(pawn || type==ACTOR_BIRD || type==ACTOR_RABBIT || type==ACTOR_SCHOOL || type==ACTOR_SWARM)mesh_rotate(&field,1,8192-state->yaw);
+        if(type==ACTOR_FLYING_BODY && state->phase==NY_MOVE)mesh_rotate(&field,0,(campaign.ticks-state->timer)*667);
         if(campaign.role[m->slot]==ROLE_BODY && state->timer>campaign.ticks &&
-           state->timer-campaign.ticks<=10)glRotateZi((state->timer-campaign.ticks)*54);
-        glColor(color);
-        const uint16_t *cmd=ny_bank->commands+m->commands/2,*end=cmd+m->words;
-        const uint8_t *trim=pawn?ny_trim(m,state,pose):NULL;
+           state->timer-campaign.ticks<=10)mesh_rotate(&field,2,(state->timer-campaign.ticks)*54);
+        glColor(field.base);
+        const EnemyMesh *lod=reduced_mesh[i];
+        const uint16_t *cmd=lod?lod->stream.data:ny_bank->commands+m->commands/2;
+        const uint16_t *end=cmd+(lod?lod->stream.words:m->words);
+        /* Full-mesh backface masks use a different strip topology. */
+        const uint8_t *trim=pawn && !lod?ny_trim(m,state,pose):NULL;
         int last=-1;
         while(cmd<end){
             int key=*cmd++,count=(int16_t)*cmd++;
@@ -231,13 +383,19 @@ static __attribute__((noinline,target("arm"))) void ny_draw(void){
             }
             if(key!=last){
                 glBindTexture(0,ny_textures[key>>4]);
-                glTexParameter(0,TEXGEN_TEXCOORD|(key&4?GL_TEXTURE_COLOR0_TRANSPARENT:0));
-                glPolyFmt(object_fog(p)|POLY_ALPHA(key&8?18:31)|POLY_CULL_NONE|POLY_ID(key&8?23:0));
+                glTexParameter(0,TEXGEN_TEXCOORD|(ny_cutout(key)?GL_TEXTURE_COLOR0_TRANSPARENT:0));
+                int alpha=key&8?18:31;
+                if(fading){
+                    unsigned elapsed=campaign.ticks-state->timer-486;
+                    alpha=elapsed>=33?1:31-(int)(elapsed*30/33);
+                }
+                glPolyFmt(object_fog(p)|POLY_ALPHA(alpha)|POLY_CULL_NONE|POLY_ID(fading?22:key&8?23:0));
                 last=key;
             }
             glBegin(count>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
             for(int j=abs(count);j;j--){
                 const int16_t *v=pose[*cmd++];
+                if(field.count)glColor(mesh_color(&field,&flashes,v[0],v[1]*scale_y/4096,v[2]));
                 unsigned uv=*cmd++;
                 glTexCoord2t16((uv&255)*4,(uv>>8)*4);
                 glVertex3v16(v[0],v[1],v[2]);

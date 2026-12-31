@@ -1,5 +1,6 @@
 #ifndef TORCH66_H
 #define TORCH66_H
+#include "render_policy.h"
 typedef struct {
     u8 fire[2][16][4096],lens[4096],gain[TORCH_GAIN_BYTES],visible[1560];
 } TorchArt;
@@ -33,8 +34,7 @@ static void torch_halos(TorchState *s,const s16 *m,unsigned frame,int advance,in
     GFX_TEX_FORMAT=(SKY_TEX+SKY_TEXTURE_BYTES/8)|(3u<<20)|(3u<<23)|(6u<<26);
     GFX_PAL_FORMAT=SKY_PAL+1;
     for(unsigned i=0;i<7;i++){
-        int a=s->fade[i]+((s->art.visible[frame]&(1u<<i))?5:-6);
-        if(advance)s->fade[i]=a<0?0:a>31?31:a;
+        s->fade[i]=lens_step(s->fade[i],s->art.visible[frame]&(1u<<i),advance,10);
         if(!s->fade[i])continue;
         const s16 *p=lamps66[i];
         int q[3];
@@ -47,7 +47,7 @@ static void torch_halos(TorchState *s,const s16 *m,unsigned frame,int advance,in
         int amp=torch_wave(s,i>=2);
         r+=r*amp/40;
         if(abs(x)>4096+r || abs(y)>4096+2*r)continue;
-        int alpha=(s->fade[i]*(24+amp)+15)/31;
+        int alpha=(lens_gain(s->fade[i],10)*(24+amp)+128)/256;
         if(!alpha)continue;
         glPolyFmt(POLY_CULL_NONE|POLY_ALPHA(alpha)|POLY_ID(40+i));
         glColor(RGB15(31,20,9));

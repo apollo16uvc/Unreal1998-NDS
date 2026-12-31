@@ -19,8 +19,9 @@ enum { VX_FRAME_BYTES = 294912, MAP_SCRATCH_BYTES = 304*1024 };
 static uint8_t *map_scratch(void);
 static unsigned vx_used;
 static void vx_tick(void){
-    if(current_map)return;
-    for(unsigned n=0,left=3;n<VX_STREAMS && left && REG_VCOUNT<201;n++){
+    /* NyLeve already uploads up to two world frames per VBlank. Its
+     * only live shared stream is the flare. Keep the three-copy cap. */
+    for(unsigned n=0,left=current_map?1:3;n<VX_STREAMS && left && REG_VCOUNT<201;n++){
         VxStream *s=&vx_stream[vx_cursor];
         vx_cursor=(vx_cursor+1)%VX_STREAMS;
         const uint8_t *pixels=s->pixels;
@@ -45,7 +46,12 @@ static int vx_read(FILE *f,unsigned index,int id,int alpha,int slot,unsigned cou
     if(!f || index>=sizeof(vx_pal)/sizeof(*vx_pal) || fread(vx_pal[index],32,1,f)!=1)return 0;
     if(!id)return !fseek(f,bytes*count,SEEK_CUR);
     uint8_t *data=vx_tile;
-    if(slot>=0){
+    if(slot>=0 && current_map){
+        /* NyLeve's models occupy map_scratch. Keep the shared prop frames
+         * separate until props_release unpublishes them from VBlank. */
+        data=malloc(bytes*count);
+        if(!data)return 0;
+    }else if(slot>=0){
         uint8_t *base=map_scratch();
         if(!base || bytes*count>VX_FRAME_BYTES-vx_used)return 0;
         data=base+vx_used;
@@ -55,7 +61,7 @@ static int vx_read(FILE *f,unsigned index,int id,int alpha,int slot,unsigned cou
     if(fread(data,bytes,count,f)!=count ||
        !tracked_texture(alpha?GL_RGB8_A5:GL_RGB16,64,64,flags|TEXGEN_TEXCOORD,data,NULL) ||
        !tracked_palette(alpha?8:16,vx_pal[index])){
-
+        if(slot>=0 && current_map)free(data);
         return 0;
     }
     if(slot>=0){

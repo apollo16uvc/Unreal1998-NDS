@@ -30,8 +30,13 @@ typedef struct {unsigned magic,version,generation,bytes,checksum;SlotInfo info;}
 enum { FORMAT=77, MAX_BODY=128*1024, SETTINGS=3 };
 static const char *root;
 static Snapshot *session[3];
-static size_t payload(unsigned n,unsigned m){
+static size_t legacy_size(unsigned n,unsigned m){
     return sizeof(Snapshot)+n*sizeof(ActorState)+m*sizeof(MoverState);
+}
+/* Append the search state after movers, preserving all old offsets. */
+#define MEMORY_BYTES sizeof(((Campaign *)0)->memory)
+static size_t payload(unsigned n,unsigned m){
+    return legacy_size(n,m)+MEMORY_BYTES+sizeof(Survival);
 }
 static unsigned checksum(unsigned hash,const void *ptr,size_t n){
     const unsigned char *p=ptr;
@@ -160,6 +165,9 @@ int save_game(unsigned slot,unsigned map,const Campaign *c,const Player *p,const
     memcpy(s->impacts,c->impacts,sizeof(s->impacts));
     memcpy(s->states,c->states,s->actors*sizeof(ActorState));
     if(s->movers)memcpy(s->states+s->actors,c->movers.states,s->movers*sizeof(MoverState));
+    unsigned char *tail=(unsigned char *)s+legacy_size(s->actors,s->movers);
+    memcpy(tail,c->memory,MEMORY_BYTES);
+    memcpy(tail+MEMORY_BYTES,&c->survival,sizeof(Survival));
     if(!root){free(session[slot]);session[slot]=s;return 1;}
     int ok=store(slot,s,bytes,s->info);
     free(s);return ok;
@@ -178,6 +186,20 @@ Snapshot *save_read(unsigned slot){
     void *data;
     if(latest(slot,&r,&data)<0)return NULL;
     Snapshot *s=data;
+    if(s->actors<=2048 && s->movers<=2048 && r.bytes==legacy_size(s->actors,s->movers)){
+        Snapshot *expanded=realloc(s,r.bytes+MEMORY_BYTES);
+        if(!expanded){free(s);return NULL;}
+        s=expanded;
+        memset((unsigned char *)s+r.bytes,0,MEMORY_BYTES);
+        r.bytes+=MEMORY_BYTES;
+    }
+    if(s->actors<=2048 && s->movers<=2048 && r.bytes==legacy_size(s->actors,s->movers)+MEMORY_BYTES){
+        Snapshot *expanded=realloc(s,r.bytes+sizeof(Survival));
+        if(!expanded){free(s);return NULL;}
+        s=expanded;
+        memset((unsigned char *)s+r.bytes,0,sizeof(Survival));
+        r.bytes+=sizeof(Survival);
+    }
     if(s->actors>2048 || s->movers>2048 || r.bytes!=payload(s->actors,s->movers) ||
        memcmp(&r.info,&s->info,sizeof(r.info)) || s->combat.weapon< -1 || s->combat.weapon>1){
         free(s);return NULL;
@@ -203,6 +225,20 @@ int save_restore(const Snapshot *s,Campaign *c,Player *p,Combat *b,SceneCamera *
     c->skill=s->info.skill;c->duct_flash=s->flash;c->impact_cursor=s->impact_cursor;
     memcpy(c->impacts,s->impacts,sizeof(s->impacts));
     c->cue_count=c->sound_count=0;c->pickup_sound=c->impact_sound=c->show_message=0;
+    const unsigned char *tail=(const unsigned char *)s+legacy_size(s->actors,s->movers);
+    memcpy(c->memory,tail,MEMORY_BYTES);
+    memset(c->steering,0,sizeof(c->steering));
+    c->path_tick=0;
+    memcpy(&c->survival,tail+MEMORY_BYTES,sizeof(Survival));
+    if(b->ammo[1]>AUTOMAG_MAX)b->ammo[1]=AUTOMAG_MAX;
+    automag_ammo(b,b->legacy_shells);
+    b->legacy_shells=0;
+    if(!c->survival.vest && !c->survival.kevlar && p->armor>0){
+        if(c->armor_absorption==80)c->survival.kevlar=p->armor;
+        else if(c->armor_absorption==90)c->survival.vest=p->armor;
+    }
+    p->swimming=c->in_water?1+(int)c->survival.submerged:0;
+    p->landing_speed=0;c->death_ticks=0;
     memcpy(c->states,s->states,s->actors*sizeof(ActorState));
     if(c->flock_count){
         memset(c->states+s->actors,0,c->flock_count*sizeof(ActorState));
@@ -210,6 +246,7 @@ int save_restore(const Snapshot *s,Campaign *c,Player *p,Combat *b,SceneCamera *
         for(unsigned i=0;i<s->actors;i++){
             const ActorDef *a=c->map->actors+i;
             ActorState *state=c->states+i;
+            if(a->type==ACTOR_BIRD && !state->health && state->phase!=NY_DEAD)state->health=17;
             if(a->type==ACTOR_BIRD && a->data[7] && !state->phase && !state->used)state->phase=NY_DORMANT;
             if(ny_pawn(a->type) && a->data[15]==NY_FACTORY && !state->phase && !state->health && !state->used){
                 state->phase=NY_DORMANT;state->used=1;

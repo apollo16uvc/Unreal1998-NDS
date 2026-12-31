@@ -1,0 +1,14 @@
+cc -std=c11 -O2 -Wall -Wextra -Werror -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c source/save_game.c tests/gameplay113.c -lm -o build/gameplay113
+build/gameplay113
+PASS ShellBox0, Clip, AutoMag, 200 cap, old ammo migration, 20 alternate rays and primary reset
+PASS armour in both orders, priority, refill, spillover and saved charges
+PASS surface lighting, brightness, charge, pause and battery exhaustion
+Emitter 833, bubbles 1
+PASS swim, rise, buoyancy, drowning, breathing, SCUBA, bubbles and underwater restore
+PASS fall thresholds, 1200 impact, armour, lethal physical fall, death camera and recovery menu
+cc -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/enemy_budget_test.c -o build/enemy_budget_test
+build/enemy_budget_test
+Enemy streams, exact limits, pickup reservations and 50000 mixed budgets passed
+cc -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/world_budget93_test.c source/scene.c -lm -o build/world_budget93_test
+build/world_budget93_test
+PASS late surfaces, both limits, no grid, unique IDs and accounting

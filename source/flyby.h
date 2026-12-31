@@ -2,11 +2,13 @@
 #define CASTLE_FLYBY_H
 #include "../prebuilt/intro75_sizes.h"
 #include "sky_memory.h"
+#include "horizon.h"
 // Reserve a contiguous window at the end of C (slot 2) and E (palette 0).
 // Only these windows need to be restored before the campaign resumes.
-enum { LOGO_BYTES=256*64, INTRO_BYTES=STORM_TEXTURE_BYTES+LOGO_BYTES+SKY_TEXTURE_BYTES+CORONA_TEXTURE_BYTES+ACTOR_TEXTURE_BYTES,
+enum { CASTLE_WORD_LIMIT=INTRO_WORDS+1024, INTRO_BYTES=HORIZON_BYTES+STORM_TEXTURE_BYTES+LOGO_BYTES+SKY_TEXTURE_BYTES+CORONA_TEXTURE_BYTES+ACTOR_TEXTURE_BYTES,
        INTRO_C=128*1024-INTRO_BYTES, INTRO_E=64*1024-INTRO_PALETTE_BYTES-SKY_PALETTE_BYTES-WATER_PALETTE_BYTES-ACTOR_PALETTE_BYTES-FIRE_PALETTE_BYTES-FLARE_PALETTE_BYTES,
        WORLD_TEX=384*1024/8, INTRO_TEX=(256*1024+INTRO_C)/8, INTRO_PAL=INTRO_E/16 };
+_Static_assert(INTRO_C>=CASTLE_MIP_BYTES,"castle mip staging");
 _Static_assert(INTRO_BATCH_WORDS*4>=ACTOR_TEXTURE_BYTES+ACTOR_PALETTE_BYTES+INTRO_PALETTE_BYTES,"intro staging");
 _Static_assert(INTRO_BATCH_WORDS*4>=SKY_TEXTURE_BYTES+SKY_PALETTE_BYTES,"sky staging");
 #include "sky63.h"
@@ -29,11 +31,11 @@ typedef struct {
 
 // The camera always gets its complete four-frame set. Use remaining capacity
 // to extend the display list's lifetime, up to 12 frames on a stable view.
-// Count the title separately. Long lists must fit both GX RAM banks.
+// Count the title and mist separately. Long lists must fit both GX RAM banks.
 static inline int fits_window(u32 cost,u32 base){
     unsigned p=base&65535,v=base>>16;
     unsigned polys=cost&65535,verts=cost>>16;
-    return polys+1<=2048 && verts+4<=6144 &&
+    return polys+2<=2048 && verts+8<=6144 &&
            polys<=p+4+p/32 && verts<=v+12+v/32;
 }
 static inline unsigned intro_window(const IntroCell *cell,unsigned phase){
@@ -46,7 +48,8 @@ static inline unsigned intro_window(const IntroCell *cell,unsigned phase){
 // Two independent GX lists. The pending cursor never writes the active list.
 typedef struct {
     // At most 64 entrance fire runs, each adds at most 4 words, plus reset.
-    u32 list[INTRO_BATCH_WORDS+260];
+    // At most 16 additional mip runs (texture, palette, begin and end).
+    u32 list[INTRO_BATCH_WORDS+260+16*6];
     unsigned group,mask,patches;
     TorchPatch patch[512];
     int wave[2];
@@ -114,19 +117,23 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
             unsigned info=*indices++,strip=info>=512;
             if(mode==4){
                 *dst++=0x2b2a;
-                unsigned slot=format&31;
-                if(slot==WATER_SLOT || slot==10 || slot==15){
+                unsigned slot=format&63;
+                if(slot>=32){
+                    unsigned address=INTRO_TEX-CASTLE_MIP_BYTES/8+(slot-32)*128;
+                    *dst++=address|(3u<<16)|(2u<<20)|(2u<<23)|(4u<<26)|BIT(29);
+                    *dst++=INTRO_PAL+(((format>>9)&15)<<5);
+                }else if(slot==WATER_SLOT || slot==10 || slot==15){
                     // A5I3 is sorted as translucent by GX even at polygon alpha 31.
                     *dst++=(WORLD_TEX+slot*512)|(3u<<16)|(3u<<20)|(3u<<23)|(6u<<26);
                     *dst++=slot==WATER_SLOT?WATER_PAL:FIRE_PAL;
                 }else{
-                    *dst++=(WORLD_TEX+((format&31)<<9))|(3u<<16)|(3u<<20)|(3u<<23)|(4u<<26)|BIT(29);
+                    *dst++=(WORLD_TEX+((format&63)<<9))|(3u<<16)|(3u<<20)|(3u<<23)|(4u<<26)|BIT(29);
                     *dst++=INTRO_PAL+(((format>>9)&15)<<5);
                 }
             }
             // GX discards overlapping translucent pixels with the same polygon ID.
             // Separate the crossing fire sheets so a faint edge cannot mask the core.
-            if((format&31)==10){
+            if((format&63)==10){
                 if(mode!=4)*dst++=0x41;
                 mode=quad+2*strip;
                 *dst++=0x4029;
@@ -155,7 +162,9 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
                         pending->patch[pending->patches++]=(TorchPatch){dst-pending->list,color,gain};
                     *dst++=color;
                 }
-                *dst++=(u16)(2*lut[INTRO_LUT_U+((b>>10)&1023)])|((u32)lut[INTRO_LUT_V+(b>>20)]<<17);
+                unsigned shift=(format&32)?0:1; /* LUT is in 32px coordinates. */
+                unsigned u=lut[INTRO_LUT_U+((b>>10)&1023)],t=lut[INTRO_LUT_V+(b>>20)];
+                *dst++=(u16)(u<<shift)|(t<<(16+shift));
                 unsigned x=lut[INTRO_LUT_X+(a&1023)],y=lut[INTRO_LUT_Y+((a>>10)&1023)];
                 if(part<2){
                     *dst++=x|(y<<16);
@@ -167,7 +176,7 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
         }
         if(mode!=4){
             *dst++=0x41;
-            if((format&31)==10){
+            if((format&63)==10){
                 *dst++=0x29;
                 *dst++=POLY_FOG|POLY_CULL_NONE|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31);
             }
@@ -180,11 +189,11 @@ void prepare_list(CastleQueue *q,const Intro *intro,unsigned quota){
     q->run=NULL;
 }
 static int flight_range=-1;
-static void flight_distance_fog(int range,int step){
+static void flight_distance_fog(int range,int step,unsigned color){
+    glFogColor(color&31,(color>>5)&31,color>>10,31);
     if(flight_range==range)return;
     flight_range=range;
     unsigned horizon=step?128*4096/step:46000;
-    glFogColor(8,10,14,31);
     unsigned shift=range_shift(range),spacing=1024u>>shift;
     glFogShift(shift);
     glFogOffset(32768-32*spacing);
@@ -206,7 +215,9 @@ static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,uns
         q->active^=1;
     }
     int step=castle_step(menu_settings.distance);
-    flight_distance_fog(menu_settings.distance,step);
+    int flash=q->flash;
+    unsigned mist=RGB15(7+flash,9+flash,13+flash*2);
+    flight_distance_fog(menu_settings.distance,step,mist);
     m4x4 projection={{4096,0,0,0, 0,5461,0,0, 0,0,-4096-step,-4096, 0,0,-128,0}};
     glMatrixMode(GL_PROJECTION);
     glLoadMatrix4x4(&projection);
@@ -238,7 +249,7 @@ static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,uns
         DC_FlushRange(active->list,(active->list[0]+1)*4);
     }
     glCallList(active->list);
-    draw_flight_actors(&q->actors,frame,q->flash);
+    draw_flight_actors(&q->actors,frame,q->flash,large,small);
     flight_fog(&view);
     sky_draw(sky,view,elapsed);
     glPushMatrix();
@@ -247,8 +258,13 @@ static void castle_draw(const Intro *intro,CastleQueue *q,const SkyZone *sky,uns
     glLoadIdentity();
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
+    static const u8 veil[]={31,29,26,17};
+    GFX_PAL_FORMAT=SKY_PAL+1;
+    GFX_TEX_FORMAT=(INTRO_TEX+(INTRO_BYTES-ACTOR_TEXTURE_BYTES-HORIZON_BYTES)/8)|(3u<<23)|(6u<<26);
+    horizon_draw(view.m[3],view.m[4]*3/4,-view.m[5],4091,
+                 mist,veil[menu_settings.distance]);
     unsigned tick=elapsed/2+1;
-    torch_halos(&q->torch,pose,frame,q->halo_tick!=tick,step);
+    torch_halos(&q->torch,pose,frame,tick-q->halo_tick,step);
     q->halo_tick=tick;
     GFX_PAL_FORMAT=INTRO_PAL;
     GFX_TEX_FORMAT=INTRO_TEX|(5u<<20)|(3u<<23)|(4u<<26)|BIT(29);

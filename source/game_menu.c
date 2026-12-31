@@ -37,12 +37,13 @@ typedef struct {
     u32 random;
 } Screen;
 typedef struct {
-    u32 castle[INTRO_WORDS+1];
+    u32 castle[CASTLE_WORD_LIMIT+1];
     CastleQueue queue;
     SkyZone sky;
     Storm storm;
     WaterArt water;
     u16 world_swap[WORLD_BYTES/2];
+    u16 mip_swap[CASTLE_MIP_BYTES/2];
     u16 saved_tex[INTRO_BYTES/2],saved_palette[(INTRO_PALETTE_BYTES+SKY_PALETTE_BYTES+WATER_PALETTE_BYTES+ACTOR_PALETTE_BYTES+FIRE_PALETTE_BYTES+FLARE_PALETTE_BYTES)/2];
 } Flight;
 
@@ -167,13 +168,14 @@ static void draw_touch(Screen *v,const MenuState *s){
     int selected=s->selected[s->page];
     int config=s->page==OPTIONS || s->page==AUDIO || s->page==VIDEO;
     int question=s->page>=QUIT;
-    int slots=s->page==LOAD_LIST || s->page==SAVE_LIST;
-    if(question || slots || s->page==SKILL)large(v,128-width(v,p->name)/2,2,p->name,2);
+    int recovery=s->page==RECOVERY;
+    int slots=recovery || s->page==LOAD_LIST || s->page==SAVE_LIST;
+    if(question || slots || s->page==MAP_LIST || s->page==SKILL)large(v,128-width(v,p->name)/2,2,p->name,2);
     for(int i=0;i<menu_count(s);i++){
         const MenuRow *row=p->rows+i;
         int a=row->action;
         int y=menu_touch_y(s)+2+menu_pitch(s)*i;
-        int x=config?6:slots?13:question?110:84;
+        int x=s->page==MAP_LIST?128-width(v,row->label)/2:config?6:slots?13:question?110:84;
         int level=selected==i?2:1;
         large(v,x,y,row->label,level);
         int *value=menu_slider(&menu_settings,a);
@@ -187,10 +189,11 @@ static void draw_touch(Screen *v,const MenuState *s){
                 for(int b=0;b<8;b++)for(int k=0;k<8;k++)
                     dot(v,l+k,y+7+b,j==*value?(b<2?15:13):b==4?11:0);
             }
-        }else if(slots){
-            const SlotInfo *info=&s->slots[i];
+        }else if(a==SLOT){
+            int slot=i-recovery;
+            const SlotInfo *info=&s->slots[slot];
             char line[20]="Empty";
-            if(s->occupied[i])snprintf(line,sizeof(line),"%s %u HP",info->map?"NyLeve":"Vortex",info->health);
+            if(s->occupied[slot])snprintf(line,sizeof(line),"%s %u HP",info->map?"NyLeve":"Vortex",info->health);
             label(v,127,y+6,line,selected==i);
         }else if((value=menu_choice(&menu_settings,a))){
             static const char *range[RANGE_COUNT]={"Short","Medium","Far","Unlimited"};
@@ -202,7 +205,9 @@ static void draw_touch(Screen *v,const MenuState *s){
                 if(sight_pixel(*value,k,b))dot(v,224+k,y+11+b,15);
         }
     }
-    if(slots){
+    if(recovery && !selected)help(v,134,"Restart the current level.");
+    else if(slots){
+        selected-=recovery;
         char line[32];
         const SlotInfo *info=&s->slots[selected];
         if(s->occupied[selected]){
@@ -315,6 +320,7 @@ void loading_end(void){
 int game_menu(int playing,unsigned *target_map){
     MenuState state;
     menu_open(&state,playing);
+    if(playing==2){state.page=RECOVERY;refresh_slots(&state);}
     // Reuse the boot panel and its VRAM backup. The flyby has very
     // little free memory and must not allocate a second screen.
     int boot=!playing && loading;
@@ -328,14 +334,15 @@ int game_menu(int playing,unsigned *target_map){
     if(art && !playing)art=fly &&
         fread(fly->world_swap,WORLD_BYTES,1,f)==1 &&
         fread(fly->queue.lists[0].list,INTRO_PALETTE_BYTES,1,f)==1 &&
-        fread(fly->castle,4,1,f)==1 && fly->castle[0]==INTRO_WORDS
+        fread(fly->castle,4,1,f)==1 && fly->castle[0]>INTRO_WORDS && fly->castle[0]<=CASTLE_WORD_LIMIT
         && fread(fly->castle+1,4,fly->castle[0],f)==fly->castle[0] &&
         fread(fly->queue.lists[1].list,SKY_TEXTURE_BYTES+SKY_PALETTE_BYTES,1,f)==1 &&
         fread(&fly->sky,sizeof(fly->sky),1,f)==1 &&
         fread(&fly->queue.torch.art,sizeof(TorchArt),1,f)==1 &&
         fread(&fly->water,sizeof(WaterArt),1,f)==1 &&
         fread(&fly->queue.actors,sizeof(FlightActors),1,f)==1 &&
-        fread((u8 *)fly->queue.lists[0].list+INTRO_PALETTE_BYTES,ACTOR_TEXTURE_BYTES+ACTOR_PALETTE_BYTES,1,f)==1;
+        fread((u8 *)fly->queue.lists[0].list+INTRO_PALETTE_BYTES,ACTOR_TEXTURE_BYTES+ACTOR_PALETTE_BYTES,1,f)==1 &&
+        fread(fly->mip_swap,CASTLE_MIP_BYTES,1,f)==1;
     if(f)fclose(f);
     if(!art){
         free(fly);
@@ -373,6 +380,13 @@ int game_menu(int playing,unsigned *target_map){
         flight_range=-1;
         vramSetBankC(VRAM_C_LCD);
         vramSetBankE(VRAM_E_LCD);
+        /* Preserve the gameplay window immediately below the sky and logo. */
+        u16 *mips=tex-CASTLE_MIP_BYTES/2;
+        for(unsigned i=0;i<CASTLE_MIP_BYTES/2;i++){
+            u16 old=mips[i];
+            mips[i]=fly->mip_swap[i];
+            fly->mip_swap[i]=old;
+        }
         memcpy(fly->saved_tex,tex,sizeof(fly->saved_tex));
         memcpy(fly->saved_palette,pal,sizeof(fly->saved_palette));
     }
@@ -410,7 +424,10 @@ int game_menu(int playing,unsigned *target_map){
         stage[0]=fly->queue.lists[0].list[0]=0;
         _Static_assert(ACTOR_PALETTE_BYTES+INTRO_PALETTE_BYTES+ACTOR_TEXTURE_BYTES<=INTRO_BATCH_WORDS*4,"combined staging");
         u16 *actor_tex=tex+(INTRO_BYTES-ACTOR_TEXTURE_BYTES)/2;
-        upload(fly->queue.torch.art.lens,actor_tex-4096,4096);
+        upload(fly->queue.torch.art.lens,actor_tex-4096-HORIZON_BYTES/2,4096);
+        horizon_pixels(glow);
+        upload(glow,actor_tex-HORIZON_BYTES/2,HORIZON_BYTES);
+        stage[0]=0;
         upload((u8 *)fly->queue.lists[0].list+INTRO_PALETTE_BYTES,actor_tex,ACTOR_TEXTURE_BYTES);
         upload((u8 *)fly->queue.lists[0].list+INTRO_PALETTE_BYTES+ACTOR_TEXTURE_BYTES,pal+(WATER_PAL+1-INTRO_PAL)*8,ACTOR_PALETTE_BYTES);
         for(int i=0;i<2;i++)upload(fly->queue.torch.art.fire[i][0],VRAM_D+(i?15:10)*2048,4096);
@@ -623,6 +640,7 @@ int game_menu(int playing,unsigned *target_map){
         vramSetBankD(VRAM_D_LCD);
         upload(fly->world_swap,VRAM_D,WORLD_BYTES);
         VRAM_D_CR=world_bank;
+        upload(fly->mip_swap,tex-CASTLE_MIP_BYTES/2,CASTLE_MIP_BYTES);
         upload(fly->saved_tex,tex,sizeof(fly->saved_tex));
         upload(fly->saved_palette,pal,sizeof(fly->saved_palette));
         VRAM_E_CR=palette_bank;

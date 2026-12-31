@@ -46,6 +46,23 @@ void vram_pool_select(unsigned pool) {
         if((texture_mask|palette_mask)&(1u<<i))glUnlockVRAMBank(banks[i]);else glLockVRAMBank(banks[i]);
     }
 }
+/* Use small holes before consuming a larger free bank. Live totals are
+ * estimates of contiguous capacity. The normal texture upload retries
+ * across all banks when a selected bank is fragmented. */
+void vram_pool_mip_bank(unsigned bytes) {
+    unsigned best=4,smallest=131073;
+    for(unsigned i=0;i<4;i++){
+        unsigned available=131072-vram_texture_live[i];
+        if(available>=bytes && available<smallest){
+            best=i;
+            smallest=available;
+        }
+    }
+    for(unsigned i=0;i<4;i++){
+        if(best==4 || i==best)glUnlockVRAMBank(banks[i]);
+        else glLockVRAMBank(banks[i]);
+    }
+}
 void vram_pool_reset_map(void) {
     vram_palette_shared_bytes-=shared_bytes[VRAM_POOL_MAP];vram_palette_shared_count-=shared_counts[VRAM_POOL_MAP];
     shared_bytes[VRAM_POOL_MAP]=shared_counts[VRAM_POOL_MAP]=0;

@@ -34,8 +34,19 @@ for i in range(6):
     span = texels//2 if i in (0, 2) else texels
     frames = [art[j:j+span] for j in range(start, start+8*texels, texels)]
     assert len(set(frames)) == 8
-assert (base/'nyleve.sky').stat().st_size == 11*(palette+texels)
+# SkyZoneInfo0 has eleven 128x128 layers with per-layer palettes.
+sky = (base/'nyleve.sky').read_bytes()
+offset = 0
+for material in (36,37,38,40,41,42,43,44,45,46,47):
+    colors = 8 if material in (38,41,47) else 16 if material == 40 else 4
+    offset += colors*2
+    size = 128*128 // {8:1, 16:2, 4:4}[colors]
+    pixels = sky[offset:offset+size]
+    assert len(pixels) == size and any(pixels), material
+    offset += size
+assert offset == len(sky) == 86152
+print('PASS 11 sky layers at 128x128, A5I3 and 4/16-colour palettes')
 weapons = (base.parent/'weapons/weapon64.bin').read_bytes()
 assert weapons == Path('prebuilt/weapon64.bin').read_bytes()
 assert len(weapons) == 13*texels
-print(f'PASS 64x64 packs, {count} materials including sky and animations, {skins} skins, 6 x 8 phases and 13 weapon tiles')
+print(f'PASS 64x64 packs, {count} materials including animations, {skins} skins, 6 x 8 phases and 13 weapon tiles')

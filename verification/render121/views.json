@@ -1,0 +1,298 @@
+[
+  {
+    "area": "Lower deck discharge",
+    "pose": [
+      -9758,
+      -5061,
+      1395,
+      16384,
+      0
+    ],
+    "tick": 595,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": true
+  },
+  {
+    "area": "Execution chamber - idle",
+    "pose": [
+      -3316,
+      -5550,
+      2790,
+      16384,
+      -260
+    ],
+    "tick": 595,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": false
+  },
+  {
+    "area": "Execution chamber - arcs",
+    "pose": [
+      -3316,
+      -5550,
+      2790,
+      16384,
+      -260
+    ],
+    "tick": 595,
+    "fx": [],
+    "arcs": true,
+    "armed": false,
+    "show": true
+  },
+  {
+    "area": "Execution chamber - blast",
+    "pose": [
+      -3316,
+      -5550,
+      2790,
+      16384,
+      -260
+    ],
+    "tick": 601,
+    "fx": [
+      [
+        -3193,
+        -5541,
+        3609,
+        37,
+        310,
+        8
+      ]
+    ],
+    "arcs": true,
+    "armed": false,
+    "show": false
+  },
+  {
+    "area": "Execution chamber - after",
+    "pose": [
+      -3316,
+      -5550,
+      2790,
+      16384,
+      -260
+    ],
+    "tick": 640,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": false
+  },
+  {
+    "area": "Shaft - idle",
+    "pose": [
+      -2860,
+      -3626,
+      735,
+      16384,
+      7
+    ],
+    "tick": 4300,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": false
+  },
+  {
+    "area": "Shaft - flash",
+    "pose": [
+      -2860,
+      -3626,
+      735,
+      16384,
+      7
+    ],
+    "tick": 4305,
+    "fx": [
+      [
+        -2887,
+        -3715,
+        1721,
+        37,
+        1100,
+        8
+      ]
+    ],
+    "arcs": false,
+    "armed": false,
+    "show": true
+  },
+  {
+    "area": "Shaft - amber",
+    "pose": [
+      -2860,
+      -3626,
+      735,
+      16384,
+      7
+    ],
+    "tick": 4322,
+    "fx": [
+      [
+        -2887,
+        -3715,
+        1721,
+        20,
+        1100,
+        8
+      ]
+    ],
+    "arcs": false,
+    "armed": false,
+    "show": true
+  },
+  {
+    "area": "Shaft - chain",
+    "pose": [
+      -2860,
+      -3626,
+      735,
+      16384,
+      7
+    ],
+    "tick": 4330,
+    "fx": [
+      [
+        -2887,
+        -3715,
+        1721,
+        12,
+        1100,
+        8
+      ],
+      [
+        -2718,
+        -3511,
+        1696,
+        16,
+        1150,
+        100
+      ],
+      [
+        -3027,
+        -3659,
+        1822,
+        24,
+        1100,
+        8
+      ],
+      [
+        -2783,
+        -3715,
+        2268,
+        34,
+        1200,
+        100
+      ],
+      [
+        -2964,
+        -3715,
+        2497,
+        40,
+        1300,
+        8
+      ]
+    ],
+    "arcs": false,
+    "armed": false,
+    "show": true
+  },
+  {
+    "area": "Shaft - expired",
+    "pose": [
+      -2860,
+      -3626,
+      735,
+      16384,
+      7
+    ],
+    "tick": 4360,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": false
+  },
+  {
+    "area": "Medical deck",
+    "pose": [
+      4370,
+      -3863,
+      3340,
+      16384,
+      -1600
+    ],
+    "tick": 8700,
+    "fx": [
+      [
+        4313,
+        -3232,
+        4504,
+        24,
+        600,
+        100
+      ]
+    ],
+    "arcs": false,
+    "armed": true,
+    "show": false
+  },
+  {
+    "area": "Pistol near blast",
+    "pose": [
+      4370,
+      -3800,
+      4040,
+      16384,
+      400
+    ],
+    "tick": 8700,
+    "fx": [
+      [
+        4313,
+        -3232,
+        4504,
+        26,
+        450,
+        100
+      ]
+    ],
+    "arcs": false,
+    "armed": true,
+    "show": true
+  },
+  {
+    "area": "Opening cell",
+    "pose": [
+      -5063,
+      -4510,
+      935,
+      30,
+      3942
+    ],
+    "tick": 104,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": false
+  },
+  {
+    "area": "Upper walkway",
+    "pose": [
+      3509,
+      -2568,
+      1744,
+      6557,
+      7
+    ],
+    "tick": 11949,
+    "fx": [],
+    "arcs": false,
+    "armed": false,
+    "show": false
+  }
+]

@@ -52,6 +52,8 @@ def stage():
     assert len(tiles)==256*192//2 and len(data)>53668
     offset=256*56
     data[offset:offset+len(tiles)]=tiles
+    from texture124 import castle
+    castle(data)
     Path('build/nitrofs/textures/menu.bin').write_bytes(data)
 
 if __name__=='__main__':

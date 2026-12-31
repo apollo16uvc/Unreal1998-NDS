@@ -1,0 +1,33 @@
+[
+  {
+    "name": "Execution room",
+    "waypoint": 17,
+    "position": [
+      -3300,
+      -5681,
+      2684
+    ],
+    "look_at": [
+      -3317,
+      -5639,
+      3647
+    ],
+    "trigger_export": 2746,
+    "hold_seconds": 7
+  },
+  {
+    "name": "Armoury",
+    "waypoint": 81,
+    "position": [
+      -5192,
+      -1916,
+      6292
+    ],
+    "look_at": [
+      -4620,
+      -2033,
+      5764
+    ],
+    "require_armour": 100
+  }
+]

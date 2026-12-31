@@ -4,9 +4,9 @@
 #include <stdlib.h>
 
 int main(void) {
-    const char *paths[]={"build/campaign/vortex/Vortex2.uds","build/campaign/nyleve/NyLeve.uds"};
+    const char *paths[]={"build/nitrofs/maps/vortex.uds","build/nitrofs/maps/nyleve.uds"};
     for(int map=0;map<2;map++) {
-        MapFile file;if(!map_file_load(&file,paths[map])){puts("SKIP absent portal fixture");continue;}
+        MapFile file;assert(map_file_load(&file,paths[map]));
         Scene original=file.scene;original.triangle_zones=NULL;original.plane_zones=NULL;original.tree_zones=NULL;original.portals=NULL;
         unsigned rejected=0,checked=0,poses=0,mask_reductions=0;
         uint64_t fingerprint=UINT64_C(1469598103934665603);

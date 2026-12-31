@@ -1,0 +1,5 @@
+PASS local ally alert, remembered target and distance cutoff
+PASS wall isolation and scripted alarm priority
+PASS blocked firing lane, sidestep, mid-step save and resumed fire
+PASS reverse around blocker, diagonal strafe and wounded rush
+PASS airborne breakaway after melee and damage

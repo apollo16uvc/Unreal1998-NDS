@@ -135,5 +135,6 @@ int main(int argc,char **argv){
     movers();
     flash_reset(&flashes,NULL);
     campaign_release(&game);
+    light_close(&light);map_file_unload(&map);
     return 0;
 }

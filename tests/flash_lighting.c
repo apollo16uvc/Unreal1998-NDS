@@ -1,4 +1,4 @@
-#include "flash_lighting.h"
+#include "mesh_lighting.h"
 #include <assert.h>
 #include <stdio.h>
 #define Z(n) (UINT64_C(1)<<(n))
@@ -25,6 +25,22 @@ int main(int argc,char **argv){
     assert(campaign_init(&c,&m,0));
     flash_reset(&l,&m);
     assert(l.mask && l.arcs==2 && !l.count);
+    /* The Automag emitter follows the live muzzle, and drops out
+     * on the same tick as the visible flash. */
+    SceneCamera corridor={.position={3723,-3947,3468},.yaw=8192};
+    Combat mag={.owned=3,.weapon=1};
+    int32_t tip[3];campaign_muzzle(&c,&corridor,tip);
+    unsigned room=campaign_zone(&m.scene,tip);
+    assert(room && room!=9);
+    for(mag.flash=3;mag.flash>=0;mag.flash--){
+        flash_tick(&l,&c,Z(room),&mag,&corridor);
+        assert(l.count==(mag.flash?1u:0u));
+        if(!mag.flash)break;
+        assert(!memcmp(l.lights[0].p,tip,sizeof(tip)));
+        assert(l.lights[0].rgb[0]==6*mag.flash);
+        assert(l.lights[0].rgb[2]==2*mag.flash);
+    }
+    puts("PASS Automag muzzle position, colour, decay and cutoff");
     assert(arc_power(4)==14 && arc_power(5)==16 && arc_power(40)==14);
     flash_tick(&l,&c,Z(9),NULL,NULL);
     assert(l.count==1 && illuminated(&l,&m.scene,9)>0);
@@ -49,6 +65,21 @@ int main(int argc,char **argv){
     flash_tick(&l,&c,Z(13),NULL,NULL);
     assert(l.count==1 && illuminated(&l,&m.scene,13)>0);
     assert(flash_model(&l,&m.scene,e->position,0)==(22|(22<<5)|(21<<10)));
+    /* Light the edge of a mesh whose centre lies outside the radius.
+     * Rotating its local frame must leave the world hotspot fixed. */
+    int32_t center[]={e->position[0]-1000,e->position[1],e->position[2]};
+    MeshLight q;
+    mesh_lights(&q,&l,&m.scene,e->position,center,320,0);
+    assert(q.count==1 && mesh_color(&q,&l,0,0,0)==0);
+    unsigned edge=mesh_color(&q,&l,310,0,0);
+    assert(edge>0 && mesh_color(&q,&l,-310,0,0)==0);
+    mesh_inverse(&q,1,4096,0);
+    assert(mesh_color(&q,&l,0,0,310)==edge);
+    l.lights[0].zone=7;
+    mesh_lights(&q,&l,&m.scene,e->position,center,320,1057);
+    assert(!q.count && q.base==1057);
+    l.lights[0].zone=13;
+    puts("PASS model edges, inverse pose transforms and zone isolation");
     assert(flash_color(&l,1,-2887,-3715,1721+920,10)==10);
     assert(flash_color(&l,1,-2887,-3715,1721,32767)==32767);
     assert(flash_color(&l,1,-2887,-3715,1721,0)>flash_color(&l,1,-2887,-3715,1921,0));
@@ -67,6 +98,20 @@ int main(int argc,char **argv){
     for(unsigned i=1;i<32;i++)e[i]=*e;
     flash_tick(&l,&c,Z(13),NULL,NULL);assert(l.count==FLASH_LIMIT);
     assert(flash_model(&l,&m.scene,e->position,0)==32767);
+    mesh_lights(&q,&l,&m.scene,e->position,e->position,100,0);
+    assert(q.count==2 && q.base==32767 && mesh_color(&q,&l,0,0,0)==32767);
+    /* Even the smallest NyLeve radius samples the whole curve. */
+    Flash tiny={.radius=86,.scale=(4096u*FLASH_RADIUS*FLASH_RADIUS+86*86/2)/(86*86)};
+    assert(flash_level(&l,&tiny,0)>flash_level(&l,&tiny,12*12));
+    assert(flash_level(&l,&tiny,87*87)==0);
+    puts("PASS overlapping light spill and NyLeve falloff");
+    /* A late, bright emitter must beat eight fading ones. */
+    SceneCamera close_eye={.position={-2887,-3715,1721}};
+    for(unsigned i=0;i<31;i++)e[i].life=1;
+    flash_tick(&l,&c,Z(13),NULL,&close_eye);
+    unsigned bright=0;
+    for(unsigned i=0;i<l.count;i++)bright+=l.lights[i].rgb[0]==22;
+    assert(l.count==FLASH_LIMIT && bright==1);
     campaign_release(&c);
 
     /* Run the real seven-charge shaft event and check early/late frames. */

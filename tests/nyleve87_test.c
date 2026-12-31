@@ -50,7 +50,7 @@ static void check_factories(void){
     campaign_event(&c,m.actors[785].event,0);
     advance(150);
     assert(!c.states[658].used && !c.states[660].used);
-    assert(c.states[660].health==78 && c.states[658].health==78);
+    assert(c.states[660].health==46 && c.states[658].health==46);
     c.states[660].health=39;
     campaign_event(&c,m.actors[785].event,0);
     advance(2);
@@ -104,7 +104,7 @@ static void check_shot(void){
     assert(c.projectiles[6].life && p.health==100);
     campaign_shot(&c,&b,125);
     advance(80);
-    assert(p.health==88 && c.states[0].health==0);
+    assert(p.health==93 && c.states[0].health==0);
     campaign_release(&c);
     puts("PASS projectile fired before death remains in flight");
 }

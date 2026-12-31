@@ -7,6 +7,7 @@
 #include <string.h>
 static MapFile m;
 static Campaign c;
+static unsigned difficulty;
 static Combat combat;
 static SceneCamera view;
 static Player player;
@@ -16,6 +17,7 @@ static unsigned find(unsigned id){
 }
 static void start(unsigned i,int translator){
     assert(campaign_init(&c,&m,translator));
+    campaign_start_skill(&c,difficulty,0);
     combat_campaign_reset(&combat);
     player=(Player){.scale=m.unit_scale_q16,.health=10000};
     for(int k=0;k<3;k++)player.position[k]=m.actors[i].position[k]*65536;
@@ -63,7 +65,7 @@ static void fog_test(const Scene *s){
     }
     printf("PASS Vortex shaft isolation (%u faces), corridor and fan doorway fades\n",shaft_count);
 }
-int main(void){
+static void run(void){
     assert(map_file_load(&m,"build/nitrofs/maps/vortex.uds"));
     fog_test(&m.scene);
     unsigned messages=0,triggers=0,music=0,dispatchers=0;
@@ -240,4 +242,7 @@ int main(void){
     }
     grid_close(&grid);map_file_unload(&m);
     puts("PASS retail translator, trigger chains, dispatchers, music events, chair, escape, zones and lift");
+}
+int main(void){
+    for(difficulty=0;difficulty<4;difficulty++)run();
 }

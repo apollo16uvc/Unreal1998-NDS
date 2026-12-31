@@ -199,7 +199,7 @@ int unreal_mag_hud(int enabled) {
 void unreal_status_draw(int health,int armor,int kevlar,int weapon,unsigned owned,
                         const unsigned ammo[2],unsigned pistol_capacity) {
     static int previous[10]={-1};
-    int shape=menu_settings.crosshair;
+    int shape=health<=0?4:menu_settings.crosshair;
     if(previous[9]!=shape){
         // Reuse the four original reticle tiles without extra palette or VRAM.
         u8 sight[256] __attribute__((aligned(4)));

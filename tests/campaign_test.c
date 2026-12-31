@@ -43,10 +43,10 @@ static void check_pistol_escape(MapFile *map) {
 }
 
 int main(void) {
-    const char *files[]={"build/campaign/vortex/Vortex2.uds","build/campaign/nyleve/NyLeve.uds"};
+    const char *files[]={"build/nitrofs/maps/vortex.uds","build/nitrofs/maps/nyleve.uds"};
     for (int map_index=0;map_index<2;map_index++) {
         MapFile map;
-        if (!map_file_load(&map,files[map_index])) { puts("SKIP absent campaign fixture");continue; }
+        assert(map_file_load(&map,files[map_index]));
         if(map_index==0)check_pistol_escape(&map);
         Player player;assert(player_reset(&player,&map.scene,map.unit_scale_q16));
         SceneCamera camera;scene_reset(&map.scene,&camera);

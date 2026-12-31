@@ -63,7 +63,7 @@ for a in actors:
   behavior='one-shot contact slump and voice' if cl=='DeadChairMale' else 'native shot and explosion damage; subset of carcass states'
  elif cl in gibs:visual='placed chunk mesh imported';behavior='heartbeat animation on PHeart; subset of placed-chunk behavior'
  elif cl in ('YellowBook','GreenBook'):visual='mesh imported';behavior='push/fall/impact behavior missing'
- elif cl=='SkaarjWarrior':visual='mesh with breath, jog and death subset';behavior='alarm escape and acquisition cue; full AI not simulated'
+ elif cl=='SkaarjWarrior':visual='mesh with breath, jog, combat, hit and death clips';behavior='alarm escape, hit recovery, blocked-route combat and paired bolts'
  elif cl in types:visual='mesh imported' if a['name'] in rendered else 'native nonmesh actor/effect';behavior='native subset; full UnrealScript not executed'
  else:visual='metadata only' if a['name'] not in rendered else 'mesh imported';behavior='no dedicated native actor type'
  rows.append(dict(name=a['name'],class_name=cl,export_index=a['export_index'],native_type=types.get(cl,0),visual=visual,behavior=behavior,location=props.get('location'),tag=tag,event=props.get('event','None')))

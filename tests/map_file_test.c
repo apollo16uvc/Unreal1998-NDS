@@ -3,11 +3,23 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+/* Indexed maps store only unique planes. Counts describe logical slots. */
+static void compare_planes(const Scene *a, const Scene *b) {
+    assert(a->triangle_count == b->triangle_count);
+    assert(a->hull_plane_count == b->hull_plane_count);
+    for (unsigned j=0; j<a->triangle_count; j++)
+        assert(!memcmp(scene_face(a,j), scene_face(b,j), sizeof(SceneFace)));
+    for (unsigned j=0; j<a->hull_plane_count; j++)
+        assert(!memcmp(scene_hull_plane(a,j), scene_hull_plane(b,j), sizeof(SceneHullPlane)));
+}
+
+static void resident_reloads(const char *files[], int indexed);
+
 int main(void) {
-    const char *files[]={"build/campaign/vortex/Vortex2.uds","build/campaign/nyleve/NyLeve.uds"};
+    const char *files[]={"build/test-maps/vortex.uds","build/test-maps/nyleve.uds"};
     for (int i=0;i<2;i++) {
         MapFile map;
-        if (!map_file_load(&map,files[i])) { printf("SKIP absent packed map: %s\n",files[i]);continue; }
+        assert(map_file_load(&map,files[i]));
         unsigned original=map.scene.triangle_count;
         for(unsigned j=0;j<map.scene.triangle_count;j++)original+=!!(map.scene.flags[j]&16);
         assert(original==(i ? 15869u : 21848u));
@@ -79,21 +91,28 @@ int main(void) {
         assert(map_file_load(&dense,files[i]));
         assert(map_file_load(&packed,packed_files[i]));
         assert(packed.scene.face_indices && packed.scene.hull_plane_indices);
-        size_t index_offset=(const unsigned char *)packed.scene.face_indices-(unsigned char *)packed.allocation;
-        uint16_t *index=(uint16_t *)((unsigned char *)packed.allocation+index_offset);
-        uint16_t saved=index[0];index[0]=UINT16_MAX;
-        MapFile invalid;
-        assert(!map_file_parse(&invalid,packed.allocation,packed.bytes));
-        index[0]=saved;
+        assert(!dense.scene.face_indices && !dense.scene.hull_plane_indices);
+        compare_planes(&dense.scene, &packed.scene);
+        const uint16_t *tables[]={packed.scene.face_indices,packed.scene.hull_plane_indices};
+        for (unsigned j=0;j<2;j++) {
+            size_t offset=(const unsigned char *)tables[j]-(unsigned char *)packed.allocation;
+            uint16_t *index=(uint16_t *)((unsigned char *)packed.allocation+offset);
+            uint16_t saved=index[0];index[0]=UINT16_MAX;
+            MapFile invalid;
+            assert(!map_file_parse(&invalid,packed.allocation,packed.bytes));
+            index[0]=saved;
+        }
         assert(map_file_discard_textures(&packed));
-        for (unsigned j=0;j<dense.scene.triangle_count;j++)
-            assert(!memcmp(scene_face(&dense.scene,j),scene_face(&packed.scene,j),sizeof(SceneFace)));
-        for (unsigned j=0;j<dense.scene.hull_plane_count;j++)
-            assert(!memcmp(scene_hull_plane(&dense.scene,j),scene_hull_plane(&packed.scene,j),sizeof(SceneHullPlane)));
+        compare_planes(&dense.scene, &packed.scene);
         map_file_unload(&dense);
         map_file_unload(&packed);
     }
     puts("PASS indexed face and collision planes match dense maps after relocation");
+    resident_reloads(files, 0);
+    resident_reloads(packed_files, 1);
+}
+
+static void resident_reloads(const char *files[], int indexed) {
     MapFile resident;assert(map_file_load_resident(&resident,files[0]));
     void *arena=resident.allocation;size_t arena_capacity=resident.capacity;
     for(int i=0;i<8;i++){
@@ -101,25 +120,45 @@ int main(void) {
         assert(resident.allocation==arena && resident.capacity==arena_capacity);
         assert(resident.texture_upload && resident.texels && resident.palettes);
         MapFile reference;assert(map_file_load(&reference,files[i%2]));
-#define SAME(field,n) do{if((n)>0)assert(!memcmp(resident.field,reference.field,(n)));}while(0)
-        size_t triangles=reference.scene.triangle_count,planes=reference.scene.plane_count,nodes=reference.scene.tree_count;
-        SAME(scene.triangles,triangles*18);SAME(scene.colors,triangles*2);SAME(scene.uv,triangles*12);SAME(scene.materials,triangles);SAME(scene.flags,triangles);
-        SAME(scene.tree,nodes*18);SAME(scene.planes,planes*14);SAME(scene.faces,triangles*8);SAME(scene.bounds,triangles*12);
-        SAME(scene.triangle_zones,triangles*2);SAME(scene.plane_zones,planes*2);SAME(scene.tree_zones,nodes*8);
-        SAME(scene.portals,(size_t)reference.scene.portal_count*20);SAME(scene.hulls,(size_t)reference.scene.hull_count*20);SAME(scene.hull_planes,(size_t)reference.scene.hull_plane_count*12);SAME(scene.plane_hulls,planes*2);
-        SAME(scene.quads,(size_t)reference.scene.quad_count*12);SAME(scene.pan_entries,(size_t)reference.scene.pan_count*4);
-        SAME(actors,(size_t)reference.actor_count*84);SAME(strings,reference.string_bytes);SAME(movers,(size_t)reference.mover_count*176);SAME(mover_triangles,(size_t)reference.mover_triangle_count*34);
-        SAME(texels,(size_t)reference.materials*reference.texture_size*reference.texture_size);SAME(palettes,(size_t)reference.materials*512);
+        assert(!!resident.scene.face_indices==indexed);
+        assert(!!resident.scene.hull_plane_indices==indexed);
+        compare_planes(&resident.scene, &reference.scene);
+#define SAME(field,count) do { \
+    size_t bytes=(size_t)(count)*sizeof(*reference.field); \
+    if(bytes)assert(!memcmp(resident.field,reference.field,bytes)); \
+} while(0)
+        unsigned triangles=reference.scene.triangle_count,planes=reference.scene.plane_count;
+        unsigned nodes=reference.scene.tree_count;
+        assert(planes==resident.scene.plane_count && nodes==resident.scene.tree_count);
+        SAME(scene.triangles,triangles);SAME(scene.colors,triangles);SAME(scene.uv,triangles);
+        SAME(scene.materials,triangles);SAME(scene.flags,triangles);
+        SAME(scene.tree,nodes);SAME(scene.planes,planes);SAME(scene.bounds,triangles);
+        SAME(scene.triangle_zones,triangles);SAME(scene.plane_zones,planes);SAME(scene.tree_zones,nodes);
+#define TABLE(field,count) do { \
+    assert(reference.count==resident.count); \
+    SAME(field,reference.count); \
+} while(0)
+        TABLE(scene.portals,scene.portal_count);TABLE(scene.hulls,scene.hull_count);
+        SAME(scene.plane_hulls,planes);
+        TABLE(scene.quads,scene.quad_count);TABLE(scene.pan_entries,scene.pan_count);
+        TABLE(actors,actor_count);TABLE(strings,string_bytes);
+        TABLE(movers,mover_count);TABLE(mover_triangles,mover_triangle_count);
+        assert(resident.materials==reference.materials && resident.texture_size==reference.texture_size);
+        SAME(texels,reference.materials*reference.texture_size*reference.texture_size);
+        SAME(palettes,reference.materials*256);
+#undef TABLE
 #undef SAME
-        map_file_unload(&reference);
+
         FILE *serialized=fopen(files[i%2],"rb");assert(serialized);assert(!fseek(serialized,0,SEEK_END));assert(resident.bytes+resident.texture_upload_bytes==(size_t)ftell(serialized));fclose(serialized);
         size_t released=resident.texture_upload_bytes;
         assert(map_file_discard_textures(&resident)==released);
+        compare_planes(&resident.scene, &reference.scene);
+        map_file_unload(&reference);
         assert(!resident.texture_upload && !resident.texels && !resident.palettes);
         assert(resident.capacity==arena_capacity && scene_open(&resident.scene,resident.scene.spawn,resident.scene.radius));
         SceneCamera camera;scene_reset(&resident.scene,&camera);uint16_t selected[SCENE_DRAW_LIMIT];
         assert(scene_visible(&resident.scene,&camera,selected).drawn);
     }
     map_file_unload(&resident);
-    puts("PASS stable resident arena across eight Vortex/NyLeve loads: upload scratch released, geometry/collision retained");
+    printf("PASS eight alternating %s resident loads with stable arena and texture discard\n", indexed?"indexed":"dense");
 }

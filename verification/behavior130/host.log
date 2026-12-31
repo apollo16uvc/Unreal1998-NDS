@@ -1,0 +1,86 @@
+Running behavior130
+R130 alarm, save continuity, Nali threats and wildlife passed
+Running nali102
+PASS Nali skill gates, idle, fear save/restore and CFMantaNali on death
+PASS Nali retreats from attacker and escapes alive behind cover
+Running wildlife104
+PASS school difficulty mask and optional rabbit spawns
+PASS three fish per batch, bite, save, stasis, return and permanent casualty
+PASS contact entry, separation, second bite and last casualty
+PASS stranded fish flops and resumes swimming on re-entry
+PASS moving passive schools in both pools
+PASS horseflies do not intercept shots
+PASS rabbit threshold, nearby alarm and player bump
+PASS bird hit recovery, falling death and circle waypoints
+Running nyleve87_test
+PASS Dist, TPoor throw, FS to FS2, BrElev five-second delay and patrol pauses
+PASS Manta spawns, factory capacity, difficulty exclusions and live creature save/restore
+Pool zone 1, health 1998
+PASS triggered bird, horsefly formation, hostile and passive fish
+PASS projectile fired before death remains in flight
+Running encounters107
+PASS Vortex difficulty 0 population and restore
+PASS Vortex difficulty 1 population and restore
+PASS Vortex difficulty 2 population and restore
+PASS Vortex difficulty 3 population and restore
+PASS NyLeve difficulty 0 population, restore, dispatcher and factories
+PASS NyLeve difficulty 1 population, restore, dispatcher and factories
+PASS NyLeve difficulty 2 population, restore, dispatcher and factories
+PASS NyLeve difficulty 3 population, restore, dispatcher and factories
+Running awareness98
+PASS rear gunfire, distance, quiet noise, wall, Tentacle threshold, Nali and scripted alarm
+PASS remembered pursuit, save and restore, timeout and disengagement
+PASS patrol resumption and reacquisition
+PASS closed and open mover hearing, grounded Brute pursuit
+Running tactics100
+PASS local ally alert, remembered target and distance cutoff
+PASS wall isolation and scripted alarm priority
+PASS blocked firing lane, sidestep, mid-step save and resumed fire
+PASS reverse around blocker, diagonal strafe and wounded rush
+PASS airborne breakaway after melee and damage
+Running navigation126
+PASS weighted detour, dead end, blocked first hop and one-way route
+PASS build/nitrofs/maps/nyleve.uds, 259 nodes and 681 bounded directed edges
+PASS build/nitrofs/maps/vortex.uds, 27 nodes and 43 bounded directed edges
+PASS 14 occluded retail NyLeve goals from pawn 714, including elevation changes
+PASS 5 occluded retail NyLeve goals from pawn 880, including elevation changes
+PASS Brute and Skaarj pursuit, crate and monster-only barrier clearance, memory timeout
+Running combat127
+PASS PC non-looping clip lengths, pose progression and 60 Hz notifications
+PASS moving volley, immediate refire, covered second muzzle, punch and recovery
+PASS dry immediate spit, submerged smack, cancelled hit and full recovery
+PASS both Manta contact clips, saved rebound, no repeated hit and timed breakaway
+PASS Skaarj sight loss before fire, reacquisition and interrupted fire
+PASS pose tween, actor and map isolation, auxiliary bank boundaries
+Running physics106
+PASS touch map selection, default cancel and explicit confirmation
+PASS steel push, impact, landing and damage immunity
+PASS falling barrel shatters on hard landing
+PASS unripe and two-point fruit
+PASS death impulse, mid-flight restore, shot reduction and eight chunks
+PASS immediate overkill without duplicate gibs
+PASS buoyant wood rises in water
+PASS NyLeve movable props 26 wood 6 steel 32 displaced in isolation
+Running brute99
+PASS alternating salvo, mid-volley save, flight after shooter death, knockback
+PASS close-range double shot, melee hit and evasion
+PASS swept hit, timed detonation, skill radius, falloff and armour
+PASS wall impact and cover
+PASS container impact, released loot, self splash and nearby pawn damage
+PASS closed and open mover
+Running creatures101
+PASS skill health, Easy neutrality, contact damage, recoil, escape and missed attack
+PASS low muzzle, close-range projectile, stationary stakeout and reacquisition
+Running skaarj103
+PASS inventory damage scaling on all difficulties
+PASS paired claw, Unreal skill spin, evaded second hit, single lunging hit
+PASS delayed twin bolts, flight after death, strafing fire and dodge
+PASS Vortex corridor hit reaction, alarm recovery and scripted removal
+PASS blocked retail escape switches to combat
+Running gameplay113
+PASS ShellBox0, Clip, AutoMag, 200 cap, old ammo migration, 20 alternate rays and primary reset
+PASS armour in both orders, priority, refill, spillover and saved charges
+PASS surface lighting, brightness, charge, pause and battery exhaustion
+Emitter 833, bubbles 1
+PASS swim, rise, buoyancy, drowning, breathing, SCUBA, bubbles and underwater restore
+PASS fall thresholds, 1200 impact, armour, lethal physical fall, death camera and recovery menu

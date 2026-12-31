@@ -1,0 +1,6 @@
+cc -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/enemy_budget_test.c -o build/enemy_budget_test
+build/enemy_budget_test
+Enemy streams, exact limits, pickup reservations and 50000 mixed budgets passed
+cc -std=c11 -O2 -Wall -Wextra -Werror -Isource tests/world_budget93_test.c source/scene.c -lm -o build/world_budget93_test
+build/world_budget93_test
+PASS late surfaces, both limits, no grid, unique IDs and accounting

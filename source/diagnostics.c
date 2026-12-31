@@ -2,6 +2,7 @@
 #include "../prebuilt/intro75_sizes.h"
 #include "diagnostics.h"
 #include "sky_memory.h"
+#include "horizon.h"
 #include "vram_pool.h"
 #ifdef HAVE_UNREAL_HUD
 #include "unreal_hud.h"
@@ -229,7 +230,7 @@ void diagnostics_draw(const PrintConsole *console,const DiagnosticSample *s) {
 
     text(14,1,SECTION,"VRAM  656 KiB");text(14,22,DIM,"Used/Cap");
     if(fly){
-        text(15,1,LABEL,"D 128/128 KiB   C");number(15,24,3,(STORM_TEXTURE_BYTES+SKY_TEXTURE_BYTES+CORONA_TEXTURE_BYTES+ACTOR_TEXTURE_BYTES)/1024+16);text(15,24,DIM,"/128 KiB");
+        text(15,1,LABEL,"D 128/128 KiB   C");number(15,24,3,(STORM_TEXTURE_BYTES+SKY_TEXTURE_BYTES+CORONA_TEXTURE_BYTES+ACTOR_TEXTURE_BYTES+LOGO_BYTES+CASTLE_MIP_BYTES+HORIZON_BYTES)/1024);text(15,24,DIM,"/128 KiB");
         text(16,1,LABEL,"H  Stats tiles + map");number(16,25,2,kib(2048+console->font.numChars*32));
         text(16,25,DIM,"/32 KiB");
         text(17,1,LABEL,"E  Shared palettes");number(17,26,5,INTRO_PALETTE_BYTES+SKY_PALETTE_BYTES+WATER_PALETTE_BYTES+ACTOR_PALETTE_BYTES+FIRE_PALETTE_BYTES+FLARE_PALETTE_BYTES);text(17,27,DIM,"B");

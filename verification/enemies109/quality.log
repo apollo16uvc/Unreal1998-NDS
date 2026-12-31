@@ -1,0 +1,28 @@
+tentacle 40 poses, 8 views each
+full           196 faces  100.00% silhouette  100.00% UV match
+108 medium     110 faces  91.57% silhouette  74.51% UV match
+108 low         40 faces  54.95% silhouette  31.56% UV match
+109 medium     154 faces  92.62% silhouette  90.26% UV match
+109 compact     88 faces  80.86% silhouette  74.85% UV match
+109 low         40 faces  69.44% silhouette  52.61% UV match
+manta 32 poses, 8 views each
+full           269 faces  100.00% silhouette  100.00% UV match
+108 medium     150 faces  94.77% silhouette  78.96% UV match
+108 low        128 faces  86.49% silhouette  58.63% UV match
+109 medium     200 faces  98.63% silhouette  96.35% UV match
+109 compact    166 faces  95.52% silhouette  88.11% UV match
+109 low        128 faces  89.18% silhouette  64.08% UV match
+brute 40 poses, 8 views each
+full           438 faces  100.00% silhouette  100.00% UV match
+108 medium     246 faces  94.30% silhouette  72.76% UV match
+108 low         88 faces  68.91% silhouette  32.20% UV match
+109 medium     246 faces  96.51% silhouette  92.07% UV match
+109 compact    160 faces  91.70% silhouette  79.94% UV match
+109 low         88 faces  85.34% silhouette  62.91% UV match
+skaarj 330 poses, 8 views each
+full           676 faces  100.00% silhouette  100.00% UV match
+108 medium     378 faces  88.50% silhouette  77.84% UV match
+108 low        226 faces  74.55% silhouette  50.13% UV match
+109 medium     378 faces  93.67% silhouette  89.17% UV match
+109 compact    296 faces  87.58% silhouette  79.16% UV match
+109 low        226 faces  81.16% silhouette  64.69% UV match

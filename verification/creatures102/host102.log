@@ -1,0 +1,116 @@
+testing 549
+testing 622
+testing 634
+testing 635
+testing 654
+testing 659
+testing 661
+testing 662
+testing 663
+testing 664
+testing 666
+testing 684
+testing 689
+testing 716
+testing 717
+testing 718
+testing 748
+testing 749
+testing 753
+testing 773
+testing 777
+testing 780
+testing 782
+testing 794
+testing 795
+testing 796
+testing 797
+testing 801
+testing 803
+testing 816
+testing 817
+testing 818
+testing 834
+testing 837
+testing 838
+testing 869
+testing 882
+PASS 34 containers, one body, 25 drops, two ammo pickups, save and reload
+PASS NyLeve grid, pawn sizes, skill masks, 946-actor save/restore
+PASS Tentacle windup, projectile damage and death
+PASS Dist, TPoor throw, FS to FS2, BrElev five-second delay and patrol pauses
+PASS Manta spawns, factory capacity, difficulty exclusions and live creature save/restore
+Pool zone 1, health 1980
+PASS triggered bird, horsefly formation, hostile and passive fish
+PASS projectile fired before death remains in flight
+PASS ram
+Saved both generations
+PASS read
+PASS recover
+PASS draw distance menu, storage, fog ramps and horizon opacity
+PASS Vortex shaft isolation (468 faces), corridor and fan doorway fades
+Trigger 1379  1 dispatches
+Trigger 1978  25 dispatches
+Trigger 1997  1 dispatches
+Translator 2069  ATTENTION ALL PRISONERS: Remember,
+Trigger 2125  1 dispatches
+Translator 2240  First Officer's Log: Vortex Rikers
+Translator 2315  Navigator's Log: Vortex Rikers. We
+Translator 2452  Captain's Log S. Kroon: Vortex Rik
+Trigger 2593  1 dispatches
+Trigger 2594  1 dispatches
+Trigger 2595  1 dispatches
+Trigger 2746  6 dispatches
+Trigger 3226  1 dispatches
+Trigger 3235  3 dispatches
+Trigger 3581  6 dispatches
+Trigger 3589  3 dispatches
+Trigger 4018  1 dispatches
+Trigger 4695  2 dispatches
+Translator 5167  ATTENTION ALL PRISONERS: Lights ou
+Translator 5306  Chief Security Guard's Log: Prison
+Translator 5491  Engine Foreman's Log: Prison vesse
+Trigger 5695  3 dispatches
+Trigger 5696  1 dispatches
+Trigger 5697  1 dispatches
+Trigger 5698  1 dispatches
+Trigger 5700  1 dispatches
+Trigger 6258  1 dispatches
+Trigger 6286  2 dispatches
+Trigger 6301  2 dispatches
+Trigger 6308  1 dispatches
+Trigger 6316  7 dispatches
+Trigger 6321  1 dispatches
+Trigger 6325  7 dispatches
+Trigger 6327  1 dispatches
+Trigger 6328  1 dispatches
+Trigger 6329  2 dispatches
+Trigger 6390  1 dispatches
+Translator 6686  Boris Clague's Diary, day 3: I hav
+Translator 6687  Jonas Gershwin's Diary, day 204: T
+Translator 6695  Benjamin Nathaniel's Diary, day 93
+Trigger 7678  1 dispatches
+Translator 8004  Prisoner 853, James Cavanaugh read
+Trigger 8108  1 dispatches
+Trigger 8110  1 dispatches
+Translator 8256  Chief Medical Officer's Log: Priso
+PASS exit light floor and pulse range 7..14
+PASS duct alarm across 16 seeds, first detonation 19 to 28 ticks after trigger
+PASS retail translator, trigger chains, dispatchers, music events, chair, escape, zones and lift
+PASS rear gunfire, distance, quiet noise, wall, Tentacle threshold, Nali and scripted alarm
+PASS remembered pursuit, save and restore, timeout and disengagement
+PASS patrol resumption and reacquisition
+PASS closed and open mover hearing, grounded Brute pursuit
+PASS alternating salvo, mid-volley save, flight after shooter death, knockback
+PASS close-range double shot, melee hit and evasion
+PASS swept hit, timed detonation, skill radius, falloff and armour
+PASS wall impact and cover
+PASS container impact, released loot, self splash and nearby pawn damage
+PASS closed and open mover
+PASS local ally alert, remembered target and distance cutoff
+PASS wall isolation and scripted alarm priority
+PASS blocked firing lane, sidestep, mid-step save and resumed fire
+PASS reverse around blocker, diagonal strafe and wounded rush
+PASS airborne breakaway after melee and damage
+PASS skill health, Easy neutrality, contact damage, recoil, escape and missed attack
+PASS low muzzle, close-range projectile, stationary stakeout and reacquisition

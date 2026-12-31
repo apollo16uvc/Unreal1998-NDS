@@ -1,0 +1,9 @@
+ROM 5acd0c86dc3b332aa8a8b3977f9ac6cf495c1859a510fbc8096fe50a104eeebb distance 2
+door zone 5 polys 1126 verts 3156 lights 0 immersion []
+actors zone 2 polys 1741 verts 3671 lights 0 immersion []
+shot zone 2 polys 1691 verts 3633 lights 1 immersion []
+ridge zone 3 polys 1598 verts 4372 lights 0 immersion [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+valley zone 3 polys 597 verts 1339 lights 0 immersion [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+pool zone 4 polys 631 verts 1454 lights 0 immersion [0, 0, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12]
+surface zone 3 polys 595 verts 1357 lights 0 immersion [12, 12, 10, 8, 8, 6, 6, 4, 4, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+cave zone 6 polys 1366 verts 3747 lights 0 immersion [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]

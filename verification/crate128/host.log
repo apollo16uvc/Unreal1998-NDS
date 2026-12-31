@@ -1,0 +1,59 @@
+testing 549
+testing 622
+testing 634
+testing 635
+testing 654
+testing 659
+testing 661
+testing 662
+testing 663
+testing 664
+testing 666
+testing 684
+testing 689
+testing 716
+testing 717
+testing 718
+testing 748
+testing 749
+testing 753
+testing 773
+testing 777
+testing 780
+testing 782
+testing 794
+testing 795
+testing 796
+testing 797
+testing 801
+testing 803
+testing 816
+testing 817
+testing 818
+testing 834
+testing 837
+testing 838
+testing 869
+testing 882
+PASS 34 containers, one body, 25 drops, two ammo pickups, save and reload
+PASS touch map selection, default cancel and explicit confirmation
+PASS steel push, impact, landing and damage immunity
+PASS falling barrel shatters on hard landing
+PASS unripe and two-point fruit
+PASS death impulse, mid-flight restore, shot reduction and eight chunks
+PASS immediate overkill without duplicate gibs
+PASS buoyant wood rises in water
+PASS NyLeve movable props 26 wood 6 steel 32 displaced in isolation
+PASS alternating salvo, mid-volley save, flight after shooter death, knockback
+PASS close-range double shot, melee hit and evasion
+PASS swept hit, timed detonation, skill radius, falloff and armour
+PASS wall impact and cover
+PASS container impact, released loot, self splash and nearby pawn damage
+PASS closed and open mover
+PASS gib RGB555 17 13 13, blast 31 31 31, green room 15 26 23, reuse, exclusions, blend and zones
+mover index 8 key 0 at -8757 -4733 353 zone 8 RGB555 15 15 15
+mover index 20 key 2 at 1718 -3762 1000 zone 1 RGB555 14 13 13
+mover index 32 key 0 at -1755 -3909 -118 zone 15 RGB555 16 15 15
+mover index 33 key 0 at -945 -1750 3875 zone 15 RGB555 22 27 21
+mover index 33 key 1 at -916 -1750 3812 zone 15 RGB555 21 26 20
+PASS 73 keys total, 21 lit movers, 45 opaque keys (40 direct, 5 fallback)

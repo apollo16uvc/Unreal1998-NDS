@@ -96,6 +96,13 @@ static inline unsigned scene_box_distance(const SceneBounds *b,const int32_t eye
     return distance;
 }
 enum { SCENE_NEAR_BAND=1024 };
+/* Screen footprint proxy using the existing box distance. Long roofs
+ * and cliff faces can cover many pixels even beyond the near bands. */
+static inline int scene_prominent(const SceneBounds *b,unsigned distance){
+    unsigned span=0;
+    for(int k=0;k<3;k++)span+=b->high[k]-b->low[k];
+    return span*4>=distance;
+}
 typedef struct {
     unsigned drawn,omitted,visited,vertices,source_triangles,omitted_source_triangles;
     uint64_t zones;

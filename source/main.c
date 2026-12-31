@@ -16,6 +16,7 @@
 #include "dispersion.h"
 #include "asset_config.h"
 #include "render_options.h"
+#include "render_policy.h"
 #include "submit_math.h"
 #include "diagnostics.h"
 #include "vram_pool.h"
@@ -57,6 +58,7 @@ static void __attribute__((unused)) memory_stats(void) {
     if(ram_free_bytes>total)ram_free_bytes=total;
     ram_used_bytes=total-ram_free_bytes;
 }
+static volatile unsigned vblank_counter;
 #ifdef HAVE_BSP
 static SceneCamera retail_camera;
 #endif
@@ -65,10 +67,13 @@ static SceneCamera retail_camera;
 #include "map_file.h"
 #include "visibility_grid.h"
 #include "vortex_fog.h"
-#include "view_range.h"
+#include "atmosphere.h"
+#include "horizon.h"
+static int horizon_texture;
 static VisibilityGrid grid;
 #include "campaign.h"
 #include "object_lighting.h"
+#include "mesh_lighting.h"
 static FlashLighting flashes;
 static ModelProbe view_light;
 static MoverProbe *mover_lights;
@@ -108,12 +113,14 @@ static unsigned scene_generation;
 static VortexFog vortex_fog;
 enum { FOG_DAY=3, FOG_WATER, FOG_SHIP, FOG_CAVE };
 static unsigned fog_zone,fog_density;
+static Atmosphere valley;
 static int fog_range=-1;
 static DuctColor duct_color;
 static unsigned inside_shaft,duct_entry;
 static void set_fog(unsigned mode,unsigned density) {
     static unsigned old_inside,old_rgb;
-    unsigned rgb=RGB15(duct_color.r,duct_color.g,duct_color.b);
+    int outdoor=mode==FOG_DAY || mode==FOG_CAVE || mode==FOG_WATER;
+    unsigned rgb=outdoor?valley.rgb:RGB15(duct_color.r,duct_color.g,duct_color.b);
 #ifdef HAVE_GAME_MENU
     int range=menu_settings.distance;
 #else
@@ -123,30 +130,39 @@ static void set_fog(unsigned mode,unsigned density) {
     fog_range=range;
     /* Blend exposed clear pixels at the ship cutoff into the same
      * haze as the last wall. Leave the outdoor sky independently lit. */
-    if(ramp_changed)glClearFogEnable(inside_shaft || mode==FOG_SHIP || mode==FOG_BROWN);
+    if(ramp_changed)glClearFogEnable(inside_shaft || mode==FOG_SHIP || mode==FOG_BROWN || outdoor);
     old_inside=inside_shaft;
     if(!ramp_changed && old_rgb==rgb)return;
     old_rgb=rgb;
     fog_zone=mode;fog_density=density;
-    if(!mode){glDisable(GL_FOG);return;}
+    if(!mode){valley.valid=0;glDisable(GL_FOG);return;}
     if(mode==FOG_SHAFT)glFogColor(duct_color.r,duct_color.g,duct_color.b,31);
-    else if(mode==FOG_DAY)glFogColor(16,20,22,31);
-    else if(mode==FOG_SHIP)glFogColor(4,5,6,31);
-    else if(mode==FOG_CAVE)glFogColor(6,8,8,31);
-    else if(mode==FOG_WATER)glFogColor(4,12,16,31);
-    else glFogColor(17,13,10,31);
+    else if(outdoor)glFogColor(rgb&31,(rgb>>5)&31,rgb>>10,31);
+    else if(mode==FOG_SHIP || mode==FOG_BROWN){
+        unsigned d=mode==FOG_BROWN?density:0;
+        glFogColor(5+12*d/CORRIDOR_DENSITY,7+6*d/CORRIDOR_DENSITY,9+d/CORRIDOR_DENSITY,31);
+    }
     if(!ramp_changed)return;
-    if(mode==FOG_DAY || mode==FOG_CAVE || mode==FOG_SHIP || mode==FOG_BROWN){
+    if(outdoor || mode==FOG_SHIP || mode==FOG_BROWN){
         unsigned near_z=bsp_scene.near_clip;
         unsigned horizon=range==RANGE_UNLIMITED?loaded_map.scene.far_clip:bsp_scene.far_clip;
         unsigned bias=4*(8192*near_z/(bsp_scene.far_clip-near_z));
-        unsigned shift=mode==FOG_BROWN?5:mode==FOG_SHIP?range_shift(range):10;
+        unsigned shift=outdoor?valley_shift(valley.wet,range):range_shift(range);
         unsigned step=1024u>>shift;
         glFogShift(shift);
         glFogOffset(32768-32*step);
         for(unsigned i=0;i<32;i++){
             unsigned haze=range_density(range,near_z,horizon,bias,step,i);
-            unsigned local=mode==FOG_BROWN?density*i*i/961:0;
+            if(outdoor && valley.wet)
+                haze=air_mix(haze,water_density(near_z,bias,step,i),valley.wet,DIVE_TICKS);
+            /* Anchor the local corridor haze in world space even if
+             * the player changes the distance preset. */
+            unsigned local=0;
+            if(mode==FOG_BROWN && i){
+                unsigned d=(31-i)*step+bias;
+                unsigned t=d>=512?0:512-d;
+                local=density*t*t/(512*512);
+            }
             glFogDensity(i,local+(127-local)*haze/127);
         }
         glEnable(GL_FOG);
@@ -154,23 +170,43 @@ static void set_fog(unsigned mode,unsigned density) {
     }
     /* Expand the ramp towards the eye inside the shaft only. Preserve
      * the far-only view through its entrances and the corridor ramp. */
-    glFogShift(mode==FOG_WATER?7:inside_shaft?3:5);
-    glFogOffset(mode==FOG_WATER?32512:inside_shaft?28672:31744);
+    glFogShift(inside_shaft?3:5);
+    glFogOffset(inside_shaft?28672:31744);
     for(unsigned i=0;i<32;i++){
         unsigned far=i>18?i-18:0;
         unsigned near_step=i>11?i-11:0;
         glFogDensity(i,inside_shaft?density*near_step*near_step/400:
-                     mode==FOG_SHAFT?density*far*far/169:density*i*i/961);
+                     density*far*far/169);
     }
     glEnable(GL_FOG);
+}
+/* The PC light is additive. On DS a single post-blend fog colour
+ * otherwise turns the white core green. Use the strongest nearby parent
+ * in this zone so a chain cannot blow out the whole duct. */
+static unsigned duct_exposure(const int32_t eye[3],const int32_t f[3]){
+    unsigned peak=0;
+    for(unsigned i=0;i<flashes.count;i++){
+        const Flash *l=flashes.lights+i;
+        if(l->zone!=VORTEX_SHAFT || l->radius!=FLASH_RADIUS || l->moving)continue;
+        int dot=0,dist=0;
+        for(int k=0;k<3;k++){
+            int d=l->p[k]-eye[k];
+            dot+=d*f[k];dist+=abs(d);
+        }
+        if(dist>=2400 || dot<0)continue;
+        unsigned level=(l->rgb[0]+l->rgb[1]+l->rgb[2])*lens_gain(2400-dist,1400)/256;
+        if(level>peak)peak=level;
+    }
+    return peak;
 }
 static void zone_fog(uint64_t visible) {
     inside_shaft=0;
     if(current_map){
         unsigned z=campaign_zone(&loaded_map.scene,retail_camera.position);
-        if(z==2 || z==8 || z==9)set_fog(FOG_WATER,110);
-        else if(z==1 || z==15)set_fog(FOG_DAY,0);
-        else set_fog(FOG_CAVE,0);
+        int wet=z<64 && ((campaign.water_zones>>z)&1);
+        int day=z==1 || z==15;
+        air_update(&valley,vblank_counter,day,wet);
+        set_fog(wet?FOG_WATER:day?FOG_DAY:FOG_CAVE,valley.wet);
         return;
     }
     const int32_t *p=retail_camera.position;
@@ -187,7 +223,15 @@ static void zone_fog(uint64_t visible) {
         int distance=-p[0]-2872;
         duct_entry=!inside_shaft?16:p[2]>0 || distance<=0?0:distance>=1530?16:(unsigned)distance/96;
         if(inside_shaft)duct_color=duct_near(duct_color,campaign.ticks,p,16-duct_entry);
-        set_fog(FOG_SHAFT,108-((108-SHAFT_DENSITY)*duct_entry+8)/16);
+        unsigned density=108-((108-SHAFT_DENSITY)*duct_entry+8)/16;
+        if(inside_shaft){
+            unsigned flash=duct_exposure(p,f);
+            duct_color.r+=(31-duct_color.r)*flash/96;
+            duct_color.g+=(31-duct_color.g)*flash/128;
+            duct_color.b+=(31-duct_color.b)*flash/192;
+            density-=flash;
+        }
+        set_fog(FOG_SHAFT,density);
     }
     else set_fog(FOG_SHIP,0);
 }
@@ -207,7 +251,7 @@ static volatile struct {int request[8];unsigned result[
 ];} renderer_probe __attribute__((aligned(32)));
 static void projection(int retail);
 #endif
-static volatile unsigned vblank_counter;
+
 unsigned menu_clock(void){return vblank_counter;}
 #ifdef HAVE_CAMPAIGN
 /* Free-running ARM9 timer ticks (33.5 MHz / 1024), for emulator profiling. */
@@ -858,6 +902,9 @@ static void textures_init(void) {
         /* The temporary sky and world palette addresses are no longer valid. */
         vram_pool_reset_map();
         ny_ready=ny_load();
+        /* ny_load recycled the skin palettes for poses. Later mip uploads
+         * must not match transient pose bytes as an existing palette. */
+        vram_pool_reset_map();
     }
 #endif
 #endif
@@ -879,7 +926,7 @@ static void textures_init(void) {
 #endif
 #ifdef HAVE_VORTEX_PROPS
 #include "character_strips.h"
-#include "model_budget.h"
+#include "enemy_budget.h"
 /* The generic animation sphere can extend well outside a lying body.
  * Cache the actual local bounds only for unrotated, single-pose draws. */
 static SceneBounds rigid_bounds[PROP_INSTANCE_COUNT];
@@ -896,9 +943,18 @@ static uint64_t prop_zones[PROP_INSTANCE_COUNT];
 static int32_t prop_zone_position[PROP_INSTANCE_COUNT][3];
 static unsigned prop_zones_valid[PROP_INSTANCE_COUNT];
 static int prop_texture_for(unsigned material){return prop_texture_ids[material];}
+/* Dead meshes retain their standing origin. Offset the bottom of the
+ * current pose to the reduced collision hull as the body falls. */
+static int corpse_offset(const int16_t (*points)[3],unsigned count,int height){
+    int bottom=-height;
+    for(unsigned i=0;i<count;i++)if(points[i][1]<bottom)bottom=points[i][1];
+    return -bottom-height;
+}
 static void props_release(void){
     for(unsigned i=PROCEDURAL_TEXTURE_COUNT;i<VX_STREAMS;i++){
+        uint8_t *pixels=vx_stream[i].pixels;
         vx_stream[i].pixels=NULL;
+        if(current_map)free(pixels);
     }
     for(unsigned i=0;i<PROP_TEXTURE_COUNT;i++){
         if(prop_texture_ids[i])glDeleteTextures(1,&prop_texture_ids[i]);
@@ -913,16 +969,16 @@ static void props_init(void) {
     }
     FILE *stream=fopen("nitro:/textures/props64.bin","rb");
     /* NyLeve has its own skin bank. Only deployed flares use shared art. */
-    if(current_map){
-        int *id=prop_texture_ids+PROP_FLARE_GLOW;
-        glGenTextures(1,id);
-        if(!stream || fseek(stream,2080,SEEK_SET) ||
-           !vx_read(stream,100+PROP_FLARE_GLOW,*id,1,-1,1,0,GL_TEXTURE_COLOR0_TRANSPARENT))textures_ready=0;
+    unsigned first=current_map?PROP_FLARE_GLOW:0;
+    unsigned count=current_map?1:PROP_TEXTURE_COUNT;
+    glGenTextures(count,prop_texture_ids+first);
+    /* props64 begins with a 16-colour tile. FireEffect8 follows it. */
+    if(current_map && (!stream || fseek(stream,2080,SEEK_SET))){
+        textures_ready=0;
         if(stream)fclose(stream);
         return;
     }
-    glGenTextures(PROP_TEXTURE_COUNT,prop_texture_ids);
-    for(unsigned i=0;i<PROP_TEXTURE_COUNT;i++){
+    for(unsigned i=first;i<first+count;i++){
         int a=prop_animation_slot[i];
         if(!vx_read(stream,100+i,prop_texture_ids[i],a>=0,a<0?-1:PROCEDURAL_TEXTURE_COUNT+a,
                     a<0?1:8,12,GL_TEXTURE_COLOR0_TRANSPARENT)){textures_ready=0;break;}
@@ -986,17 +1042,40 @@ static RENDER_HOT int behind_cover(const int32_t p[3],const int32_t e[3]){
 }
 #include "character_backface.h"
 static volatile unsigned backface_enabled=1;
+#include "pose_transition.h"
 #include "nyleve_models.h"
+/* Keep the once-per-frame allocation pass outside the hot ITCM loops. */
+static __attribute__((noinline)) unsigned vortex_enemies(const uint8_t *rank,uint8_t *retained,
+        unsigned budget,unsigned vertex_budget,unsigned borrow,unsigned pickup_polys,
+        unsigned pickup_points,unsigned *accepted){
+    /* Confirmed Skaarj are the leading rank. Reserve both before props. */
+    unsigned enemies=0;
+    while(enemies<visible_prop_count && !rank[visible_props[enemies]]){
+        unsigned i=visible_props[enemies],mesh=prop_instances[i].mesh;
+        threats[enemies++]=(EnemyRequest){skaarj_lods,i,prop_meshes[mesh].polygons,
+                                         character_streams[mesh].vertices,0};
+    }
+    prop_lod_saved=enemy_allocate(threats,enemies,budget,vertex_budget,borrow,borrow,pickup_polys,pickup_points);
+    unsigned kept=0;
+    for(unsigned j=0;j<enemies;j++){
+        unsigned i=threats[j].instance;
+        if(!accept_enemy(threats+j))continue;
+        retained[i]=6;
+        visible_props[kept++]=i;
+    }
+    *accepted=kept;
+    return enemies;
+}
 static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,uint64_t zones,unsigned borrow,unsigned pickup_polys,unsigned pickup_points) {
     static uint8_t retained[PROP_INSTANCE_COUNT];
     static unsigned generation;
     if(generation!=scene_generation){memset(retained,0,sizeof(retained));generation=scene_generation;}
     int vertical_limit=scene_vertical_tangent();
     visible_prop_count=prop_polygons=prop_points=prop_omitted=0;
+    enemy_candidates=enemy_missed=0;
     lod_near=lod_medium=lod_far=prop_portal_culled=prop_lod_saved=prop_occlusion_culled=0;
     if(current_map){
-        if(borrow>64)borrow=64;
-        if(ny_ready)ny_select(budget+borrow,vertex_budget+borrow*3,pickup_polys,pickup_points,zones);
+        if(ny_ready)ny_select(budget,vertex_budget,borrow,pickup_polys,pickup_points,zones);
         return;
     }
     int eye_changed=RENDER_CPU_CULL && memcmp(prop_occlusion_eye,retail_camera.position,sizeof(prop_occlusion_eye));
@@ -1021,7 +1100,7 @@ static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,u
     for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++) {
         const PropInstance *instance=&prop_instances[i];const PropMesh *m=&prop_meshes[instance->mesh];
         const ActorState *s=&campaign.states[instance->actor];
-        if(s->used || (loaded_map.actors[instance->actor].flags&ACTOR_HIDDEN)){retained[i]=0;continue;}
+        if(s->used || (!s->enabled && loaded_map.actors[instance->actor].type==ACTOR_HEALTH) || (loaded_map.actors[instance->actor].flags&ACTOR_HIDDEN)){retained[i]=0;continue;}
         int grid_reject=RENDER_CPU_CULL && bsp_scene.node_mask && i<64 &&
            !(bsp_scene.node_mask[512+(i>>3)]&(1u<<(i&7))) &&
            loaded_map.actors[instance->actor].type!=ACTOR_SKAARJ;
@@ -1109,14 +1188,16 @@ static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,u
         visible_props[at]=(uint16_t)i;
     }
     for(unsigned i=0;i<PROP_INSTANCE_COUNT;i++)if(retained[i])retained[i]--;
-    unsigned kept=0,deferred=0;
+    unsigned kept,deferred=0;
+    unsigned enemies=vortex_enemies(rank,retained,budget,vertex_budget,borrow,
+                                   pickup_polys,pickup_points,&kept);
     uint16_t retry[PROP_INSTANCE_COUNT];
     /* Keep confirmed actors and the ordinary distance order first. Retry
      * only after every model that fits the original policy has a slot. */
     unsigned extra=bsp_scene.node_mask ? (borrow<16?borrow:16) : 0;
     for(unsigned pass=0;pass<2;pass++){
         unsigned total=pass?deferred:visible_prop_count;
-        for(unsigned j=0;j<total;j++){
+        for(unsigned j=pass?0:enemies;j<total;j++){
             unsigned instance=pass?retry[j]:visible_props[j];
             unsigned mesh=prop_instances[instance].mesh;
             unsigned faces=prop_meshes[mesh].polygons;
@@ -1130,20 +1211,21 @@ static RENDER_HOT void props_visibility(unsigned budget,unsigned vertex_budget,u
             }
             prop_polygons+=faces;
             prop_points+=points;
+            reduced_mesh[instance]=NULL;
             if(!pass)retained[instance]=6;
             visible_props[kept++]=(uint16_t)instance;
         }
     }
-    lod_near=kept;
+    lod_near=kept-lod_medium-lod_far;
     visible_prop_count=kept;
 }
 /* Original poses are stored on the card. Only current visible animation
  * frames occupy the two cache slots. Frame zero is also the I/O fallback. */
-static const short (*prop_frame(unsigned mesh,unsigned frame))[3] {
+static __attribute__((noinline)) const short (*prop_frame(unsigned mesh,unsigned frame))[3] {
     const PropMesh *m=&prop_meshes[mesh];
     if(prop_clip_offsets[mesh]<0)return m->positions+frame*m->vertices;
     if(!frame)return m->positions;
-    static FILE *poses;
+    static FILE *poses,*warrior;
     static struct {
         unsigned mesh,frame,valid;
         short points[PROP_CLIP_VERTICES][3];
@@ -1151,11 +1233,15 @@ static const short (*prop_frame(unsigned mesh,unsigned frame))[3] {
     static unsigned victim;
     for(unsigned i=0;i<2;i++)if(slots[i].valid && slots[i].mesh==mesh && slots[i].frame==frame)
         return slots[i].points;
-    if(!poses)poses=fopen("nitro:/textures/poses.bin","rb");
+    int extra=frame>=m->frames;
+    FILE **bank=extra?&warrior:&poses;
+    if(!*bank)*bank=fopen(extra?"nitro:/textures/skaarj.bin":"nitro:/textures/poses.bin","rb");
+    unsigned offset=extra?((mesh==58?SK_BANK_FRAMES:0)+frame-m->frames)*m->vertices*6:
+                          prop_clip_offsets[mesh]+frame*m->vertices*6;
     unsigned i=victim++%2;
     slots[i].valid=0;
-    if(!poses || fseek(poses,prop_clip_offsets[mesh]+frame*m->vertices*6,SEEK_SET) ||
-       fread(slots[i].points,6,m->vertices,poses)!=m->vertices)return m->positions;
+    if(!*bank || fseek(*bank,offset,SEEK_SET) ||
+       fread(slots[i].points,6,m->vertices,*bank)!=m->vertices)return m->positions;
     slots[i].mesh=mesh;slots[i].frame=frame;slots[i].valid=1;
     return slots[i].points;
 }
@@ -1213,22 +1299,24 @@ static RENDER_HOT void props_draw(void) {
         const PropAnimation *anim=&prop_animations[instance->mesh];
         if(anim->mode==1){frame=s->phase ? (unsigned)((uint64_t)(campaign.ticks-s->timer)*anim->rate/(60*256)) : 0;if(frame>=m->frames)frame=m->frames-1;}
         else if(anim->mode==2)frame=(unsigned)((uint64_t)campaign.ticks*anim->rate/(60*256))%m->frames;
-        else if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ && s->phase==2) {
-            frame=m->idle_frames+m->run_frames+(campaign.ticks-s->timer)/12;
-            if(frame>=m->frames)frame=m->frames-1;
+        else if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ){
+            int phase=s->phase==2?SK_DEATH_CLIP:s->touched>campaign.ticks?SK_HIT:s->phase;
+            if(phase>=SK_CLAW && phase<=SK_DEATH_CLIP){
+                SkClip clip=sk_clips[phase-SK_CLAW];
+                unsigned age=campaign.ticks-s->timer;
+                AttackClip attack=sk_attack(phase);
+                unsigned index=attack.frames?attack_sample(attack,age,clip.count):
+                               age>=clip.ticks?clip.count-1u:age*clip.count/clip.ticks;
+                frame=m->frames+clip.first+index;
+            }else frame=(phase==1 || phase==SK_HUNT) && m->run_frames?m->idle_frames+(campaign.ticks/4)%m->run_frames:(campaign.ticks/10)%m->idle_frames;
         }
         else if(m->frames>1)frame=s->phase==1 && m->run_frames ? m->idle_frames+(campaign.ticks/4)%m->run_frames : (campaign.ticks/10)%m->idle_frames;
         const short (*points)[3]=prop_frame(instance->mesh,frame);
-        glPushMatrix();glTranslate3f32(s->position[0],s->position[1],s->position[2]);
-        if(campaign.role[instance->actor]==ROLE_BODY && s->timer>campaign.ticks){
-            unsigned remaining=s->timer-campaign.ticks;
-            if(remaining<=10)glRotateZi((int)remaining*54);
-        }
-        if(anim->mode==3){
-            glRotateYi(anim->rotation[1]/2);glRotateZi(anim->rotation[0]/2);
-            glRotateXi(-(anim->rotation[2]/2+(int)((int64_t)campaign.ticks*anim->roll_rate/120)));
-        }
-        if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ)glRotateYi(-(s->yaw-loaded_map.actors[instance->actor].data[6]));
+        if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ && s->health>0 && s->phase>=SK_READY)
+            points=pose_transition(scene_generation,instance->actor,campaign.ticks,
+                                   s->phase,s->timer,points,m->vertices);
+        int lift=loaded_map.actors[instance->actor].type==ACTOR_SKAARJ && s->phase==NY_DEAD?
+            corpse_offset(points,m->vertices,6):0;
         /* Preserve the original mesh, breathing poses and masked texels.
          * Backlit silhouettes must not inherit the green distance fog. */
         int silhouette=loaded_map.actors[instance->actor].type==ACTOR_SKAARJ &&
@@ -1241,10 +1329,25 @@ static RENDER_HOT void props_draw(void) {
         if(!silhouette && lighting.count)
             tint=model_light(&prop_lights[visible_props[i]],&bsp_scene,&lighting,
                              s->position,campaign.ticks,pickup?12:7);
-        if(!silhouette && flashes.count)tint=flash_model(&flashes,&bsp_scene,s->position,tint);
-        const CharacterStream *stream=&character_streams[instance->mesh];
+        MeshLight field={.base=tint};
+        if(!silhouette && flashes.count){
+            int32_t origin[3]={s->position[0],s->position[1]+lift,s->position[2]};
+            mesh_lights(&field,&flashes,&bsp_scene,s->position,origin,m->radius*7/4+3,tint);
+        }
+        glPushMatrix();glTranslate3f32(s->position[0],s->position[1]+lift,s->position[2]);
+        if(campaign.role[instance->actor]==ROLE_BODY && s->timer>campaign.ticks){
+            unsigned remaining=s->timer-campaign.ticks;
+            if(remaining<=10)mesh_rotate(&field,2,(int)remaining*54);
+        }
+        if(anim->mode==3){
+            mesh_rotate(&field,1,anim->rotation[1]/2);mesh_rotate(&field,2,anim->rotation[0]/2);
+            mesh_rotate(&field,0,-(anim->rotation[2]/2+(int)((int64_t)campaign.ticks*anim->roll_rate/120)));
+        }
+        if(loaded_map.actors[instance->actor].type==ACTOR_SKAARJ)mesh_rotate(&field,1,-(s->yaw-loaded_map.actors[instance->actor].data[6]));
+        const EnemyMesh *lod=reduced_mesh[visible_props[i]];
+        const CharacterStream *stream=lod?&lod->stream:&character_streams[instance->mesh];
         const unsigned short *cmd=stream->data,*end=cmd+stream->words;
-        const unsigned char *trim=backface_masks[instance->mesh] && !silhouette ?
+        const unsigned char *trim=!lod && backface_masks[instance->mesh] && !silhouette ?
             character_trim(instance,s,points,frame):NULL;
         int last=-1;
         while(cmd<end){
@@ -1258,12 +1361,13 @@ static RENDER_HOT void props_draw(void) {
                 if(!count)continue;
             }
             if(key!=last){
-                prop_material(key>>4,key&15,tint,fog,silhouette);
+                prop_material(key>>4,key&15,field.base,fog,silhouette);
                 last=key;
             }
             glBegin(count>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
             for(int v=abs(count);v;v--){
                 const short *p=points[*cmd++];
+                if(field.count && !(key&8))glColor(mesh_color(&field,&flashes,p[0],p[1],p[2]));
                 unsigned uv=*cmd++;
                 glTexCoord2t16((uv&255)*4,(uv>>8)*4);
                 glVertex3v16(p[0],p[1],p[2]);
@@ -1276,6 +1380,9 @@ static RENDER_HOT void props_draw(void) {
 }
 #endif
 #ifdef HAVE_DEBRIS
+#include "../prebuilt/wood128.h"
+_Static_assert(sizeof(wood_meshes)/sizeof(*wood_meshes)==WOOD_VARIANTS &&
+               sizeof(wood_streams)/sizeof(*wood_streams)==WOOD_VARIANTS,"wood variants");
 _Static_assert(sizeof(debris_streams)/sizeof(*debris_streams)==DEBRIS_MESH_COUNT,"debris streams");
 static int debris_texture_ids[DEBRIS_TEXTURE_COUNT];
 static unsigned debris_drawn,debris_points,debris_omitted;
@@ -1290,7 +1397,7 @@ static void debris_init(void) {
 }
 /* Freeze the selection before world visibility. Every accepted mesh
  * costs at least one polygon. No simulation runs until after submission. */
-static struct { uint16_t index; int scale; } debris_list[DEBRIS_DRAW_LIMIT];
+static struct { uint16_t index,wood; int scale; } debris_list[DEBRIS_DRAW_LIMIT];
 static unsigned debris_count;
 static const CampaignDebris *debris_at(unsigned i,CampaignDebris *placed) {
     if(i<32)return &campaign.debris[i];
@@ -1306,15 +1413,22 @@ static void debris_visibility(const int32_t f[3],const int32_t r[3],const int32_
     for(unsigned i=0;i<32+placed_count;i++) {
         CampaignDebris placed;
         const CampaignDebris *d=debris_at(i,&placed);
-        if(!d || !d->life || d->mesh>=DEBRIS_MESH_COUNT || d->texture>=DEBRIS_TEXTURE_COUNT)continue;
+        if(!d || !d->life || d->kind==ACTOR_MOTION || d->mesh>=DEBRIS_MESH_COUNT || d->texture>=DEBRIS_TEXTURE_COUNT)continue;
         int depth=0,side=0,vertical=0;
         for(int j=0;j<3;j++){int delta=d->position[j]/65536-retail_camera.position[j];depth+=f[j]*delta/4096;side+=r[j]*delta/4096;vertical+=u[j]*delta/4096;}
-        const PropMesh *m=&debris_meshes[d->mesh];int scale=(int)((int64_t)d->size*16*loaded_map.unit_scale_q16/DEBRIS_UNIT_SCALE);
+        /* Keep one-based mesh numbers in saves. Older shards can be 10 or 11. */
+        unsigned wood=0;
+        if(d->kind==CONTAINER_FRAGMENT && d->mesh && d->owner<loaded_map.actor_count &&
+           loaded_map.actors[d->owner].data[12])wood=1+(d->mesh-1)%WOOD_VARIANTS;
+        const PropMesh *m=wood?wood_meshes+wood-1:&debris_meshes[d->mesh];
+        int scale=(int)((int64_t)d->size*16*loaded_map.unit_scale_q16/DEBRIS_UNIT_SCALE);
         int radius=m->radius*scale/4096;
         if(depth+radius<bsp_scene.near_clip || depth-radius>bsp_scene.far_clip || abs(side)>depth+radius*2 || abs(vertical)>depth+radius*2)continue;
         if(debris_drawn+m->polygons>DEBRIS_DRAW_LIMIT){debris_omitted+=m->polygons;continue;}
         if(!m->polygons)continue;
-        debris_drawn+=m->polygons;debris_points+=debris_streams[d->mesh].vertices;
+        debris_drawn+=m->polygons;
+        debris_points+=wood?wood_streams[wood-1].vertices:debris_streams[d->mesh].vertices;
+        debris_list[debris_count].wood=wood;
         debris_list[debris_count].index=(uint16_t)i;
         debris_list[debris_count++].scale=scale;
     }
@@ -1325,33 +1439,39 @@ static void debris_draw(void) {
         int scale=debris_list[j].scale;
         CampaignDebris placed;
         const CampaignDebris *d=debris_at(i,&placed);
-        const PropMesh *m=&debris_meshes[d->mesh];
+        unsigned wood=debris_list[j].wood;
+        const PropMesh *m=wood?wood_meshes+wood-1:&debris_meshes[d->mesh];
         glPushMatrix();glTranslate3f32(d->position[0]/65536,d->position[1]/65536,d->position[2]/65536);
-        glRotateYi(-d->yaw);if(d->kind==2 || d->kind==3 || d->kind==5)glRotateXi(d->pitch);
+        glRotateYi(-d->yaw);if(d->kind==CONTAINER_FRAGMENT || d->kind==2 || d->kind==3 || d->kind==5)glRotateXi(d->pitch);
         glScalef32(scale,scale,scale);
-        glBindTexture(0,debris_texture_ids[d->texture]);
+        int fragment=d->kind==CONTAINER_FRAGMENT;
+        int texture=fragment?ny_fragment_texture(d->owner,wood):debris_texture_ids[d->texture];
+        glBindTexture(0,texture);
+        if(fragment && texture)glTexParameter(0,TEXGEN_TEXCOORD);
         int32_t position[3]={d->position[0]/65536,d->position[1]/65536,d->position[2]/65536};
-        glColor(debris_light(gib_lights,i,d,&bsp_scene,&lighting,&flashes,position,campaign.ticks));
+        glColor(fragment && !texture?RGB15(23,14,7):debris_light(gib_lights,i,d,&bsp_scene,&lighting,&flashes,position,campaign.ticks));
         glPolyFmt(object_fog(position)|POLY_ALPHA(d->kind==2 ? 24 : d->kind==4 ? 25 : 31)|POLY_CULL_NONE|POLY_ID(16+i%8));
         unsigned frame=0;
         if(d->kind==1)frame=(campaign.ticks/10)%m->frames;
         if(d->kind==4)frame=(12-d->life)/2;
         if(d->kind==5 && d->life<=585)frame=DEBRIS_FLARE_OUT_FRAME;
         const short (*positions)[3]=m->positions+frame*m->vertices;
-        const CharacterStream *stream=&debris_streams[d->mesh];
+        const CharacterStream *stream=wood?wood_streams+wood-1:&debris_streams[d->mesh];
         const unsigned short *cmd=stream->data,*end=cmd+stream->words;
         unsigned bound=0;
         while(cmd<end){
             unsigned glow=*cmd++>>4;
             int count=(int16_t)*cmd++;
             if(glow!=bound){
-                glBindTexture(0,glow?prop_texture_for(PROP_FLARE_GLOW):debris_texture_ids[d->texture]);
+                glBindTexture(0,glow?prop_texture_for(PROP_FLARE_GLOW):texture);
                 bound=glow;
             }
             glBegin(count>0?GL_TRIANGLE_STRIP:GL_TRIANGLES);
+            /* The reused ceramic shard UVs address a 32px debris skin. */
+            int uv_scale=fragment && !wood?2:1+glow;
             for(int v=abs(count);v;v--,cmd+=3){
                 const short *p=positions[cmd[0]];
-                glTexCoord2t16((int16_t)cmd[1]*(1+glow),(int16_t)cmd[2]*(1+glow));
+                glTexCoord2t16((int16_t)cmd[1]*uv_scale,(int16_t)cmd[2]*uv_scale);
                 glVertex3v16(p[0],p[1],p[2]);
             }
             glEnd();
@@ -1578,8 +1698,36 @@ static const SurfaceDetail *door_detail(unsigned primitive,int mover) {
 }
 #endif
 
+#ifdef HAVE_CAMPAIGN
+/* Weapon poses are camera-space presentation meshes with a separate
+ * projection. Sample the physical eye-to-muzzle segment in eight steps
+ * and use pose depth to interpolate the lighting along the barrel. */
+static int weapon_lights(unsigned base,uint16_t colors[9]){
+    if(!flashes.count)return 0;
+    int32_t tip[3];
+    campaign_muzzle(&campaign,&retail_camera,tip);
+    const int32_t *eye=retail_camera.position;
+    int radius=0;
+    for(int k=0;k<3;k++)radius+=abs(tip[k]-eye[k]);
+    MeshLight q;
+    mesh_lights(&q,&flashes,&bsp_scene,eye,eye,radius,base);
+    if(!q.count)return 0;
+    for(int i=0;i<=8;i++)
+        colors[i]=mesh_color(&q,&flashes,(tip[0]-eye[0])*i/8,
+                             (tip[1]-eye[1])*i/8,(tip[2]-eye[2])*i/8);
+    return 1;
+}
+static inline void weapon_vertex_light(const uint16_t colors[9],int z){
+    /* The Automag pose bank stores half-scale coordinates. */
+    int sample=(-z+(combat.weapon?640:1536))/(combat.weapon?1280:3072);
+    glColor(colors[sample<0?0:sample>8?8:sample]);
+}
+#endif
 static __attribute__((target("arm"),noinline)) void weapon_draw(void) {
     weapon_polygons=weapon_vertices=0;
+#ifdef HAVE_CAMPAIGN
+    if(campaign.dead)return;
+#endif
     if (combat.weapon<0 || combat.weapon>1 || !weapon_texture_ids[combat.weapon]) return;
     const WeaponMesh *mesh=&weapon_meshes[combat.weapon];
     weapon_polygons=mesh->polygons+2;weapon_vertices=weapon_cost(combat.weapon)+8;
@@ -1618,7 +1766,10 @@ static __attribute__((target("arm"),noinline)) void weapon_draw(void) {
 #ifdef HAVE_CAMPAIGN
     if(lighting.count)tint=model_light(&view_light,&bsp_scene,&lighting,
                                       retail_camera.position,campaign.ticks,11);
-    if(flashes.count)tint=flash_model(&flashes,&bsp_scene,retail_camera.position,tint);
+    if(current_map && valley.wet)
+        tint=air_color(tint,RGB15(6,16,19),valley.wet,2*DIVE_TICKS);
+    uint16_t barrel[9];
+    int lit=weapon_lights(tint,barrel);
 #endif
     glColor(tint);
 #ifdef HAVE_WEAPON_STRIPS
@@ -1637,6 +1788,9 @@ static __attribute__((target("arm"),noinline)) void weapon_draw(void) {
         for(int j=abs(n);j;j--,cmd+=stride){
             const short *p=last_pose[cmd[0]];
             glTexCoord2t16(cmd[uv]*2,cmd[uv+1]*2);
+#ifdef HAVE_CAMPAIGN
+            if(lit)weapon_vertex_light(barrel,p[2]);
+#endif
             glVertex3v16(p[0],p[1],p[2]);
         }
         glEnd();
@@ -1659,6 +1813,9 @@ static __attribute__((target("arm"),noinline)) void weapon_draw(void) {
         const short *p=last_pose[mesh->triangles[i][j]];
 #else
         const short *p=mesh->positions[(mesh->muzzle?animation:0)*mesh->vertices+mesh->triangles[i][j]];
+#endif
+#ifdef HAVE_CAMPAIGN
+        if(lit)weapon_vertex_light(barrel,p[2]);
 #endif
         glTexCoord2t16(uv[j*2]*2,uv[j*2+1]*2);
         glVertex3v16(p[0],p[1],p[2]);
@@ -1740,8 +1897,9 @@ static void dispersion_audio(void) {
 #endif
 #ifdef HAVE_BSP
 static int effect_texture,effect_texture_ready;
+static unsigned fx_limit=FX_LIMIT;
 static unsigned fx_polygons,fx_vertices,fx_omitted;
-static int fx_reserve(unsigned polys,unsigned vertices){if(fx_polygons+polys>56 || fx_vertices+vertices>224){fx_omitted+=polys;return 0;}fx_polygons+=polys;fx_vertices+=vertices;return 1;}
+static int fx_reserve(unsigned polys,unsigned vertices){if(fx_polygons+polys>fx_limit || fx_vertices+vertices>224){fx_omitted+=polys;return 0;}fx_polygons+=polys;fx_vertices+=vertices;return 1;}
 static void effects_init(void) {
     vram_pool_select(VRAM_POOL_EFFECT);
 #if !defined(HAVE_TEXTURES) && !defined(HAVE_WEAPONS)
@@ -1758,6 +1916,17 @@ static void effects_init(void) {
     glGenTextures(1,&effect_texture);
     glBindTexture(0,effect_texture);
     effect_texture_ready=tracked_texture(GL_RGB8_A5,64,64,TEXGEN_TEXCOORD,pixels,NULL) && tracked_palette(8,palette);
+#ifdef HAVE_CAMPAIGN
+    if(effect_texture_ready){
+        int id;
+        horizon_pixels(pixels);
+        glGenTextures(1,&id);
+        glBindTexture(0,id);
+        if(tracked_texture(GL_RGB8_A5,8,64,TEXGEN_TEXCOORD,pixels,NULL) &&
+           glAssignColorTable(0,effect_texture))horizon_texture=id;
+        else glDeleteTextures(1,&id);
+    }
+#endif
     glEnable(GL_TEXTURE_2D);
     glBindTexture(0,0);
 }
@@ -1850,6 +2019,20 @@ static void sprite_file_init(int *ids,int frames,FILE *stream,unsigned offset,co
         if(!i)tracked_palette(8,palette);else glAssignColorTable(0,ids[0]);
     }
 }
+static int bubble_id;
+static void bubble_texture(void){
+    /* Small A5I3 sprite with a transparent centre and an off-axis glint. */
+    static const unsigned short pal[8]={0,RGB15(11,20,22),RGB15(19,27,30),RGB15(31,31,31)};
+    unsigned char pixels[256] __attribute__((aligned(4)));
+    for(int y=0;y<16;y++)for(int x=0;x<16;x++){
+        int dx=2*x-15,dy=2*y-15,d=dx*dx+dy*dy;
+        int glint=(dx+6)*(dx+6)+(dy+8)*(dy+8)<18;
+        pixels[16*y+x]=d>225?0:glint?251:d>162?146:d>110?65:17;
+    }
+    glGenTextures(1,&bubble_id);glBindTexture(0,bubble_id);
+    tracked_texture(GL_RGB8_A5,16,16,TEXGEN_TEXCOORD,pixels,NULL);
+    tracked_palette(8,pal);
+}
 static void world_effects_init(void) {
     vram_pool_select(VRAM_POOL_EFFECT);
     FILE *stream=fopen("nitro:/textures/effects.bin","rb");
@@ -1860,46 +2043,97 @@ static void world_effects_init(void) {
 #ifdef HAVE_DISPERSION_ASSETS
     dispersion_effects_init();
 #endif
+    bubble_texture();
 }
 /* DS fog is applied after blending. A translucent polygon without
  * POLY_FOG clears the destination fog bit even at near-zero coverage. */
-static void sprite_quad(const int32_t p[3],int radius,int texture,int alpha,unsigned polygon_id,int color,int size,unsigned fog) {
-    int32_t f[3],r[3],u[3];scene_axes(&retail_camera,f,r,u);int depth=0;
-    for(int j=0;j<3;j++)depth+=f[j]*(p[j]-retail_camera.position[j])/4096;
-    if(depth<bsp_scene.near_clip || depth>bsp_scene.far_clip)return;
-    if(!fx_reserve(1,4))return;
+typedef struct {
+    int32_t p[3];
+    int radius,texture,alpha,color,size;
+    unsigned fog,id;
+} BlendSprite;
+static BlendSprite sprites[FX_LIMIT-FX_BASE];
+static BlendEntry blends[BLEND_CAP];
+static unsigned blend_count,sprite_count;
+static int32_t blend_f[3],blend_r[3],blend_u[3];
+static int blend_depth(const int32_t p[3]){
+    int dot=0;
+    for(int k=0;k<3;k++)dot+=(p[k]-retail_camera.position[k])*blend_f[k];
+    return dot/4096;
+}
+/* Each admitted FX polygon owns a distinct ID in 8..59. Reusing the
+ * last translucent ID at a pixel suppresses the next blend on DS. */
+static void sprite_quad(const int32_t p[3],int radius,int texture,int alpha,int color,int size,unsigned fog){
+    int depth=blend_depth(p);
+    if(depth<bsp_scene.near_clip || depth>bsp_scene.far_clip || alpha<=0 || !fx_reserve(1,4))return;
+    sprites[sprite_count]=(BlendSprite){{p[0],p[1],p[2]},radius,texture,alpha,color,size,fog,8+fx_polygons-FX_BASE-1};
+    blend_insert(blends,blend_count++,(BlendEntry){depth,sprite_count++,UINT16_MAX});
+}
+static void emit_sprite(const BlendSprite *sprite){
+    const int32_t *p=sprite->p,*r=blend_r,*u=blend_u;
+    int radius=sprite->radius,texture=sprite->texture,color=sprite->color,size=sprite->size;
+    unsigned alpha=sprite->alpha,polygon_id=sprite->id,fog=sprite->fog;
     glEnable(GL_TEXTURE_2D);glBindTexture(0,texture);glColor(color);glPolyFmt(fog|POLY_ALPHA(alpha)|POLY_CULL_NONE|POLY_ID(polygon_id));
     const int signs[4][2]={{-1,-1},{1,-1},{1,1},{-1,1}};glBegin(GL_QUADS);
     for(int k=0;k<4;k++){int32_t q[3];for(int j=0;j<3;j++)q[j]=p[j]+(r[j]*signs[k][0]+u[j]*signs[k][1])*radius/4096;glTexCoord2t16(signs[k][0]>0?size*16:0,signs[k][1]>0?0:size*16);glVertex3v16((int16_t)q[0],(int16_t)q[1],(int16_t)q[2]);}glEnd();
 }
-static void colored_sprite(const int32_t p[3],int radius,int texture,int alpha,unsigned polygon_id,int color){
-    sprite_quad(p,radius,texture,alpha,polygon_id,color,ASSET_TEXTURE_SIZE,object_fog(p));
+static void colored_sprite(const int32_t p[3],int radius,int texture,int alpha,int color){
+    sprite_quad(p,radius,texture,alpha,color,ASSET_TEXTURE_SIZE,object_fog(p));
 }
-static void world_sprite(const int32_t p[3],int radius,int texture,int alpha,unsigned polygon_id) {
-    colored_sprite(p,radius,texture,alpha,polygon_id,RGB15(31,31,31));
+static void world_sprite(const int32_t p[3],int radius,int texture,int alpha) {
+    colored_sprite(p,radius,texture,alpha,RGB15(31,31,31));
+}
+enum { BLEND_BOLT=0x8000, BLEND_RING=0x4000 };
+#ifdef HAVE_DISPERSION_ASSETS
+static void emit_bolt(const CampaignProjectile *bolt,int full,unsigned id){
+    unsigned stage=(bolt->charged>>1)&7;
+    if(stage>4)stage=0;
+    int32_t p[3];
+    for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
+    SceneCamera direction={.yaw=(int)(atan2((double)bolt->velocity[0],(double)-bolt->velocity[2])*5215.189175),.pitch=(int)(atan2((double)bolt->velocity[1],hypot((double)bolt->velocity[0],(double)bolt->velocity[2]))*5215.189175)};
+    int32_t f[3],r[3],u[3];scene_axes(&direction,f,r,u);unsigned scale=(bolt->charged>>8)&1023;if(!scale)scale=205;
+    glEnable(GL_TEXTURE_2D);glColor(RGB15(31,31,31));glPolyFmt(object_fog(p)|POLY_ALPHA(28)|POLY_CULL_NONE|POLY_ID(id));
+    for(unsigned t=0;t<DISP_BOLT_POLYGONS;t++){
+        if(!full && disp_bolt_material[t])continue;
+        glBindTexture(0,disp_bolt_ids[stage*2+disp_bolt_material[t]][(campaign.ticks/6)%2]);glTexParameter(0,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD);glBegin(GL_TRIANGLES);
+        for(int v=0;v<3;v++){const short *a=disp_bolt_points[disp_bolt_triangles[t][v]];int32_t q[3];for(int j=0;j<3;j++)q[j]=p[j]+(int)(((int64_t)f[j]*a[0]+(int64_t)r[j]*a[1]+(int64_t)u[j]*a[2])*loaded_map.unit_scale_q16*scale/(4096LL*64*65536*256));glTexCoord2t16(disp_bolt_uv[t][v*2],disp_bolt_uv[t][v*2+1]);glVertex3v16(q[0],q[1],q[2]);}glEnd();
+    }
+}
+#endif
+static void emit_ring(const CampaignEffect *e,unsigned id){
+    const int32_t *p=e->position;
+    /* A flat expanding octagon stays on the surface as the eye turns. */
+    static const int circle[9][2]={{256,0},{181,181},{0,256},{-181,181},{-256,0},{-181,-181},{0,-256},{181,-181},{256,0}};
+    int outer=(int)((int64_t)(30-e->life)*loaded_map.unit_scale_q16/65536);
+    glBindTexture(0,0);glColor(RGB15(18,23,26));glPolyFmt(object_fog(p)|POLY_ALPHA(e->life/2+1)|POLY_CULL_NONE|POLY_ID(id));
+    glBegin(GL_QUADS);
+    for(unsigned n=0;n<8;n++)for(unsigned k=0;k<4;k++){
+        const int *dir=circle[n+(k==1 || k==2)];int r=k<2?outer:outer*4/5;
+        glVertex3v16(p[0]+dir[0]*r/256,p[1],p[2]+dir[1]*r/256);
+    }
+    glEnd();
 }
 static void world_effects_draw(void) {
 #ifdef HAVE_DISPERSION_ASSETS
     /* Protect projectile silhouettes before admitting trail LOD sprites. */
     for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){
-        const CampaignProjectile *bolt=&campaign.projectiles[i];unsigned stage=(bolt->charged>>1)&7;if(stage>4)stage=0;
+        const CampaignProjectile *bolt=&campaign.projectiles[i];
         int32_t p[3];for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
         if(bolt->charged&(NY_ROCKET|NY_STING)){
-            int fire=bolt->charged==NY_ROCKET;
-            colored_sprite(p,fire?10:7,fire?explosion_ids[0]:blue_ids[0],29,20+i,
-                           fire?RGB15(31,24,16):RGB15(15,31,20));
+            int fire=(bolt->charged&NY_ROCKET);
+            colored_sprite(p,fire?10:7,fire?explosion_ids[0]:blue_ids[0],29,
+                           fire?RGB15(31,24,16):bolt->charged==SK_BOLT?RGB15(15,24,31):RGB15(15,31,20));
             continue;
         }
-        SceneCamera direction={.yaw=(int)(atan2((double)bolt->velocity[0],(double)-bolt->velocity[2])*5215.189175),.pitch=(int)(atan2((double)bolt->velocity[1],hypot((double)bolt->velocity[0],(double)bolt->velocity[2]))*5215.189175)};
-        int32_t f[3],r[3],u[3];scene_axes(&direction,f,r,u);unsigned scale=(bolt->charged>>8)&1023;if(!scale)scale=205;
-        int full=fx_polygons+DISP_BOLT_POLYGONS<=56 && fx_vertices+DISP_BOLT_POLYGONS*3<=224;
-        glEnable(GL_TEXTURE_2D);glColor(RGB15(31,31,31));glPolyFmt(object_fog(p)|POLY_ALPHA(28)|POLY_CULL_NONE|POLY_ID(20));
-        for(unsigned t=0;t<DISP_BOLT_POLYGONS;t++){
-            if(!full && disp_bolt_material[t])continue;
-            if(!fx_reserve(1,3))break;
-            glBindTexture(0,disp_bolt_ids[stage*2+disp_bolt_material[t]][(campaign.ticks/6)%2]);glTexParameter(0,GL_TEXTURE_WRAP_S|GL_TEXTURE_WRAP_T|TEXGEN_TEXCOORD);glBegin(GL_TRIANGLES);
-            for(int v=0;v<3;v++){const short *a=disp_bolt_points[disp_bolt_triangles[t][v]];int32_t q[3];for(int j=0;j<3;j++)q[j]=p[j]+(int)(((int64_t)f[j]*a[0]+(int64_t)r[j]*a[1]+(int64_t)u[j]*a[2])*loaded_map.unit_scale_q16*scale/(4096LL*64*65536*256));glTexCoord2t16(disp_bolt_uv[t][v*2],disp_bolt_uv[t][v*2+1]);glVertex3v16(q[0],q[1],q[2]);}glEnd();
+        unsigned count=DISP_BOLT_POLYGONS;
+        int full=fx_polygons+count<=fx_limit;
+        if(!full){
+            count=0;
+            for(unsigned t=0;t<DISP_BOLT_POLYGONS;t++)count+=!disp_bolt_material[t];
         }
+        unsigned id=8+fx_polygons-FX_BASE;
+        if(fx_reserve(count,count*3))
+            blend_insert(blends,blend_count++,(BlendEntry){blend_depth(p),i,BLEND_BOLT|id|(full?64:0)});
     }
 #endif
     for(unsigned pass=0;pass<2;pass++)for(unsigned i=0;i<32;i++){
@@ -1909,45 +2143,43 @@ static void world_effects_draw(void) {
 #ifdef HAVE_DISPERSION_ASSETS
         if(e->kind&0x10000) {
             unsigned stage=(e->kind>>8)&7;if(stage>4)stage=0;unsigned age=15-e->life,phase=age*27*4096/600;
-            unsigned samples=fx_polygons+4<=56 ? 4 : 1;
+            unsigned samples=fx_polygons+4<=fx_limit ? 4 : 1;
             for(unsigned k=0;k<samples;k++){
                 unsigned vertex=k*DISP_SPARK_VERTICES/4;const short *a=disp_spark_points[vertex],*b=disp_spark_points[DISP_SPARK_VERTICES+vertex];int32_t q[3];int local[3];for(int j=0;j<3;j++)local[j]=a[j]+(b[j]-a[j])*(int)phase/4096;
                 int angle=(e->kind>>17)&32767,cs=cosLerp(angle),sn=sinLerp(angle);int x=(local[0]*cs-local[2]*sn)/4096,z=(local[0]*sn+local[2]*cs)/4096;
                 q[0]=p[0]+(int)((int64_t)x*e->size*loaded_map.unit_scale_q16/(256LL*256*65536));q[1]=p[1]+(int)((int64_t)z*e->size*loaded_map.unit_scale_q16/(256LL*256*65536));q[2]=p[2]-(int)((int64_t)local[1]*e->size*loaded_map.unit_scale_q16/(256LL*256*65536));
-                world_sprite(q,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),disp_bolt_ids[stage*2][(campaign.ticks/6)%2],(int)e->life*26/15,21);
+                world_sprite(q,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),disp_bolt_ids[stage*2][(campaign.ticks/6)%2],(int)e->life*26/15);
             }continue;
         }
         if((e->kind&255)==ACTOR_DISPERSION) {
             unsigned stage=(e->kind>>8)&7,frame=(24-e->life)/3;if(frame>7)continue;int texture=stage ? disp_hit_ids[stage==1?0:stage==2?1:2][frame] : blue_ids[(24-e->life)*BLUE_FRAMES/24];
-            world_sprite(p,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),texture,28,24+i);continue;
+            world_sprite(p,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),texture,28);continue;
         }
 #endif
-        if(e->kind==FX_RING) {
-            /* A flat expanding octagon stays on the surface as the eye turns. */
-            static const int circle[9][2]={{256,0},{181,181},{0,256},{-181,181},{-256,0},{-181,-181},{0,-256},{181,-181},{256,0}};
-            if(!fx_reserve(8,32))continue;
-            int outer=(int)((int64_t)(30-e->life)*loaded_map.unit_scale_q16/65536);
-            glBindTexture(0,0);glColor(RGB15(18,23,26));glPolyFmt(POLY_ALPHA(e->life/2+1)|POLY_CULL_NONE|POLY_ID(24+i));
-            glBegin(GL_QUADS);
-            for(unsigned n=0;n<8;n++)for(unsigned k=0;k<4;k++){
-                const int *dir=circle[n+(k==1 || k==2)];int r=k<2?outer:outer*4/5;
-                glVertex3v16(p[0]+dir[0]*r/256,p[1],p[2]+dir[1]*r/256);
-            }
-            glEnd();
+        if(e->kind==FX_BUBBLE){
+            int rad=(int)(e->size*loaded_map.unit_scale_q16/65536);
+            if(rad<1)rad=1;
+            sprite_quad(p,rad,bubble_id,e->life<24?e->life:24,RGB15(31,31,31),16,object_fog(p));
+        }else if(e->kind==FX_RING) {
+            unsigned id=8+fx_polygons-FX_BASE;
+            if(fx_reserve(8,32))
+                blend_insert(blends,blend_count++,(BlendEntry){blend_depth(p),i,BLEND_RING|id});
         } else if(e->kind==ACTOR_SMOKE || e->kind==FX_BLACK_SMOKE || e->kind==FX_SMOKE_ALT) {
             unsigned age=90-e->life,frame=age*(e->kind==ACTOR_SMOKE?SMOKE_FRAMES:SMOKE_ALT_FRAMES)/90;
             p[1]+=(int)((int64_t)age*loaded_map.unit_scale_q16*75/(65536*60));
             colored_sprite(p,radius*(int)(60+age)/100,(e->kind==ACTOR_SMOKE?smoke_ids:smoke_alt_ids)[frame],
-                (int)(e->life*(e->kind==FX_BLACK_SMOKE?24:20)/90)+1,24+i,e->kind==FX_BLACK_SMOKE?RGB15(5,5,5):RGB15(31,31,31));
+                (int)(e->life*(e->kind==FX_BLACK_SMOKE?24:20)/90)+1,e->kind==FX_BLACK_SMOKE?RGB15(5,5,5):RGB15(31,31,31));
         } else {
             unsigned age=(e->kind==FX_BLAST_CHILD?24:42)-e->life,frame=age/3;
             if(frame<8){
                 int size=radius*(int)(age<6?28+age*4:52-(age-6))/40;
                 int alpha=age<=12?31:30-(int)(age-12)*2;
                 int texture=(e->kind==FX_BLAST_ALT || e->kind==FX_BLAST_CHILD?blast_alt_ids:explosion_ids)[frame];
-                /* With alpha 31, only fully opaque A5 texels update depth.
-                 * Keep translucent fringes on the destination fog depth. */
-                world_sprite(p,size,texture,alpha,24+i);
+                if(inside_shaft && e->kind!=FX_BLAST_CHILD && campaign_zone(&bsp_scene,p)==VORTEX_SHAFT){
+                    /* Keep the native A5 coverage and depth test. Smoke
+                     * and child sparks still receive the local haze. */
+                    sprite_quad(p,size*5/4,texture,alpha,RGB15(31,31,31),ASSET_TEXTURE_SIZE,0);
+                }else world_sprite(p,size,texture,alpha);
             }
         }
     }
@@ -2133,7 +2365,7 @@ static RENDER_HOT void mover_visibility(void) {
     }
     unsigned weapon_polygons=0,weapon_points=0;
 #ifdef HAVE_WEAPONS
-    if(combat.weapon>=0 && combat.weapon<2){
+    if(!campaign.dead && combat.weapon>=0 && combat.weapon<2){
         weapon_polygons=weapon_meshes[combat.weapon].polygons;
         weapon_points=weapon_cost(combat.weapon);
     }
@@ -2142,30 +2374,81 @@ static RENDER_HOT void mover_visibility(void) {
     /* The effect pass always reserves muzzle/reticle space. Give its unused
      * slots back to world and models on quiet frames. No simulation tick
      * occurs between this reservation and the effect/debris draw. */
-    int fx_active=combat.impact_life || combat.beam_life;
-    for(unsigned i=0;i<32 && !fx_active;i++)fx_active=campaign.effects[i].life!=0;
-    for(unsigned i=0;i<12 && !fx_active;i++)fx_active=campaign.projectiles[i].life!=0;
+    unsigned demand=FX_BASE+!!combat.impact_life+!!combat.beam_life;
+#ifdef HAVE_WORLD_EFFECTS
+    for(unsigned i=0;i<32;i++){
+        const CampaignEffect *e=campaign.effects+i;
+        if(e->life)demand+=e->kind==FX_RING?8:(e->kind&0x10000)?4:1;
+    }
+    for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){
+#ifdef HAVE_DISPERSION_ASSETS
+        demand+=(campaign.projectiles[i].charged&(NY_ROCKET|NY_STING))?1:DISP_BOLT_POLYGONS;
+#else
+        demand++;
+#endif
+    }
+    demand+=glow_prepare();
+#endif
+    fx_limit=demand>FX_LIMIT?FX_LIMIT:demand;
     unsigned debris=0,debris_vertices=0;
 #ifdef HAVE_DEBRIS
     debris_visibility(f,r,u);
     debris=debris_drawn;debris_vertices=debris_points;
 #endif
-    unsigned triangles=debris+weapon_polygons+mover_drawn+ny_sky_count;
-    /* Leave room for the complete halo pass even when a quiet frame fills
-     * the vertex list. The active-effects reservation already covers them. */
-    unsigned coronas=0;
-#ifdef HAVE_WORLD_EFFECTS
-    if(glow_textures[0] && glow_textures[1])coronas=GLOW_LIMIT;
-#endif
-    bsp_scene.draw_limit=SCENE_DRAW_LIMIT-triangles-(fx_active?56:4+coronas);
-    bsp_scene.draw_vertex_limit=SCENE_VERTEX_LIMIT-ny_sky_vertices-debris_vertices-mover_points-weapon_points-(fx_active?224:14+4*coronas);
+    unsigned triangles=debris+weapon_polygons+mover_drawn+ny_sky_count+ny_horizon();
+    bsp_scene.draw_limit=SCENE_DRAW_LIMIT-triangles-fx_limit;
+    bsp_scene.draw_vertex_limit=SCENE_VERTEX_LIMIT-ny_sky_vertices-4*ny_horizon()
+        -debris_vertices-mover_points-weapon_points-(14+4*(fx_limit-FX_BASE));
 
 }
+#ifdef HAVE_TEXTURES
+/* WaterFall2 sits almost flush against the cliff. A fixed world offset
+ * rounds away in the DS Z buffer at long range. Scale only the constant
+ * depth term of the perspective matrix, preserving screen XY and UVs. */
+static void waterfall_begin(const uint16_t *order,unsigned start,unsigned end){
+    int32_t f[3],r[3],u[3];
+    scene_axes(&retail_camera,f,r,u);
+    int depth=0;
+    for(unsigned at=start;at<end;at++){
+        unsigned i=order[at];
+        const int16_t *p=bsp_scene.triangles[i];
+        unsigned corners=(bsp_scene.flags[i]&16)?4:3;
+        for(unsigned v=0;v<corners;v++){
+            int16_t fourth[5];
+            const int16_t *point=p+3*v;
+            if(v==3){scene_fourth(&bsp_scene,i,fourth);point=fourth;}
+            int d=0;
+            for(int k=0;k<3;k++)d+=(point[k]-retail_camera.position[k])*f[k];
+            if(d>depth)depth=d;
+        }
+    }
+    /* A Q12 step shifts Z by ~8*near/depth codes. Aim for 2.5
+     * codes at the farthest corner of this batch. */
+    depth/=4096;
+    int bias=depth>0?depth*5/(16*bsp_scene.near_clip):0;
+    m4x4 offset={{4096,0,0,0, 0,4096,0,0, 0,0,4096,0, 0,0,0,4096+bias}};
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glMultMatrix4x4(&offset);
+    glMatrixMode(GL_MODELVIEW);
+}
+static void waterfall_end(void){
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix(1);
+    glMatrixMode(GL_MODELVIEW);
+}
+#endif
 #ifdef HAVE_SURFACE_DETAIL
 /* Keep cropped-material binding work out of the ordinary world hot loop. */
-static RENDER_HOT void detail_world_draw(unsigned world_fog,unsigned batch,const uint16_t *order,unsigned start,unsigned end) {
-    unsigned first=order[start];int base=game_texture_for(batch/8),bound=-1;
-    glPolyFmt(world_fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(31)|POLY_CULL_NONE|POLY_ID(bsp_scene.flags[first]&8?1+bsp_scene.materials[first]%15:0));
+static __attribute__((target("arm"),noinline)) void detail_world_draw(unsigned world_fog,unsigned batch,const uint16_t *order,unsigned start,unsigned end) {
+    unsigned material=batch/8;
+    int waterfall=current_map && material==60;
+    if(waterfall)waterfall_begin(order,start,end);
+    int base=game_texture_for(material),bound=-1;
+    unsigned alpha=31,id=alpha_material[material]?1+material%3:0;
+    if(current_map && material==50){alpha=21;id=4;}
+    if(current_map && material==59){alpha=14;id=5;}
+    glPolyFmt(world_fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(alpha)|POLY_CULL_NONE|POLY_ID(id));
     for(unsigned at=start;at<end;at++){
         unsigned i=order[at];const SurfaceDetail *d=!current_map && detail_door_material[batch/8]?door_detail(i,0):NULL;
         int texture=d?detail_ids[d->patch]:base;
@@ -2189,8 +2472,26 @@ static RENDER_HOT void detail_world_draw(unsigned world_fog,unsigned batch,const
         }
     }
     if(bound>=0)glEnd();
+    if(waterfall)waterfall_end();
 }
 #endif
+static __attribute__((noinline,target("arm"))) void mover_field(MeshLight *q,const MoverProbe *m,
+        const SceneBounds *b,const int32_t *center,unsigned tint){
+    int32_t probe[3];
+    int extent=0;
+    for(int k=0;k<3;k++){
+        probe[k]=center[k]+m->sample[k]-m->probe.anchor[k];
+        extent+=(b->high[k]-b->low[k]+1)/2;
+    }
+    mesh_lights(q,&flashes,&bsp_scene,probe,center,extent,tint);
+    /* The mover stream already has transformed world positions. */
+    for(unsigned i=0;i<q->count;i++)
+        for(int k=0;k<3;k++)q->lamp[i].p[k]+=center[k];
+}
+static inline void mover_vertex_light(const MeshLight *q,const short *v,unsigned *last){
+    unsigned color=mesh_color(q,&flashes,v[0],v[1],v[2]);
+    if(color!=*last){glColor(color);*last=color;}
+}
 static RENDER_HOT void movers_draw(void) {
     glEnable(GL_TEXTURE_2D);glPolyFmt(POLY_ALPHA(31)|POLY_CULL_NONE);
     int last=-1,last_id=-1,mode=-1;
@@ -2204,8 +2505,10 @@ static RENDER_HOT void movers_draw(void) {
         unsigned fog=object_fog(center);
         unsigned tint=0;
         if(mover_lights && mover_lights[index].probe.state!=PROBE_EMPTY)
-            tint=mover_light(&mover_lights[index],&bsp_scene,&lighting,&flashes,
+            tint=mover_light(&mover_lights[index],&bsp_scene,&lighting,NULL,
                              &campaign.movers.states[index],center,campaign.ticks);
+        MeshLight field={.base=tint};
+        if(tint && flashes.count)mover_field(&field,mover_lights+index,b,center,tint);
         const MoverDef *d=&loaded_map.movers[visible_movers[j]];
         for(unsigned k=d->first;k<(unsigned)d->first+d->count;k++) {
             const MoverTriangle *t=&loaded_map.mover_triangles[k];if(t->flags&2)continue;
@@ -2216,6 +2519,7 @@ static RENDER_HOT void movers_draw(void) {
             if(cmd>=4 && cmd<MOVER_QUAD){
                 unsigned a=cmd-4;
                 const short *v=campaign.movers.triangles[k]+3*a;
+                if(field.count && mover_lit_face(t))mover_vertex_light(&field,v,&last_color);
                 glTexCoord2t16(uv[2*a]*2,uv[2*a+1]*2);glVertex3v16(v[0],v[1],v[2]);
                 continue;
             }
@@ -2229,7 +2533,7 @@ static RENDER_HOT void movers_draw(void) {
             if(detail){texture=detail_ids[detail->patch];uv=detail->uv;}
 #endif
             int key=texture*2+!!(t->flags&4);
-            int id=t->flags&8 ? 1+t->material%15 : 0;
+            int id=t->flags&8 ? 6+(index&1) : 0;
             int next=cmd&MOVER_QUAD?GL_QUADS:cmd?GL_TRIANGLE_STRIP:GL_TRIANGLES;
             if(next!=mode || next==GL_TRIANGLE_STRIP || key!=last || id!=last_id || fog!=last_fog){
                 if(last>=0)glEnd();
@@ -2244,8 +2548,10 @@ static RENDER_HOT void movers_draw(void) {
             }
             /* Glass and arcs are translucent. Vortex material 98 is
              * the animated sonar display, also self-illuminated. */
-            unsigned color=tint && mover_lit_face(t)?tint:t->color;
-            if(color!=last_color){glColor(color);last_color=color;}
+            int lit=tint && mover_lit_face(t);
+            unsigned color=lit?field.base:t->color;
+            int gradient=lit && field.count;
+            if(!gradient && color!=last_color){glColor(color);last_color=color;}
             const short *v=campaign.movers.triangles[k];
             if(cmd&MOVER_QUAD){
                 unsigned start=(cmd&~MOVER_QUAD)-1,append=mover_commands[k+1]-4;
@@ -2254,6 +2560,7 @@ static RENDER_HOT void movers_draw(void) {
                     unsigned a=n==1?append:mover_quad_corner(start,n);
                     const short *p=(n==1?campaign.movers.triangles[k+1]:v)+3*a;
                     const short *tex=(n==1?t[1].uv:uv)+2*a;
+                    if(gradient)mover_vertex_light(&field,p,&last_color);
                     glTexCoord2t16(tex[0]*2,tex[1]*2);glVertex3v16(p[0],p[1],p[2]);
                 }
                 k++;
@@ -2261,6 +2568,7 @@ static RENDER_HOT void movers_draw(void) {
             }
             unsigned a=cmd?cmd-1:0;
             for(int n=0;n<3;n++){
+                if(gradient)mover_vertex_light(&field,v+3*a,&last_color);
                 if(detail)door_coord(detail,uv+2*a);else glTexCoord2t16(uv[2*a]*2,uv[2*a+1]*2);
                 glVertex3v16(v[3*a],v[3*a+1],v[3*a+2]);
                 if(++a==3)a=0;
@@ -2290,23 +2598,32 @@ static RENDER_HOT unsigned prioritize_world(unsigned count,const uint8_t *bits){
     /* Without a grid, retain the first 500 including every active occluder. */
     unsigned pinned=bits?0:500;
     static uint16_t partition[SCENE_DRAW_LIMIT];
-    unsigned protected=pinned,spare=0;
+    unsigned protected=pinned,large=0,tail=SCENE_DRAW_LIMIT;
     for(unsigned j=pinned;j<count;j++){
         unsigned i=visible_triangles[j];
-        if((bits && (bits[520+(i>>3)]&(1u<<(i&7)))) ||
-           (current_map && bsp_scene.bounds &&
-            scene_box_distance(bsp_scene.bounds+i,retail_camera.position)<SCENE_NEAR_BAND))
+        const SceneBounds *box=bsp_scene.bounds?bsp_scene.bounds+i:NULL;
+        unsigned distance=box?scene_box_distance(box,retail_camera.position):UINT32_MAX;
+        if((bits && (bits[520+(i>>3)]&(1u<<(i&7)))) || distance<SCENE_NEAR_BAND)
             visible_triangles[protected++]=i;
-        else partition[spare++]=i;
+        else if(box && scene_prominent(box,distance))partition[large++]=i;
+        else partition[--tail]=i;
     }
-    memcpy(visible_triangles+protected,partition,spare*sizeof(uint16_t));
+    memcpy(visible_triangles+protected,partition,large*sizeof(uint16_t));
+    for(unsigned j=protected+large;j<count;j++)visible_triangles[j]=partition[tail+(count-1-j)];
     return protected;
 }
 #endif
 /* The DS fog enable bit is latched at glBegin. A texture used in both
  * rooms needs separate batches, including masked, panning and door faces. */
-enum { MATERIAL_BATCHES=GAME_TEXTURE_COUNT*8 };
-static uint16_t batch_indices[MATERIAL_BATCHES*2+1];
+#if defined(HAVE_PROCEDURAL_TEXTURES) && defined(HAVE_SURFACE_DETAIL) && defined(HAVE_WEAPONS) && defined(HAVE_CAMPAIGN)
+#define HAVE_WORLD_MIPS
+#include "world_mips.h"
+#else
+enum { MIP_LIMIT=0 };
+#endif
+enum { MATERIAL_BATCHES=GAME_TEXTURE_COUNT*8, MIP_FIRST=MATERIAL_BATCHES*2,
+       WORLD_BATCHES=MIP_FIRST+MIP_LIMIT*4 };
+static uint16_t batch_indices[WORLD_BATCHES+1];
 static inline unsigned world_batch_key(unsigned i){
     unsigned f=bsp_scene.flags[i];
     return bsp_scene.materials[i]*8+((f>>5)&4)+((f>>1)&2)+((f>>4)&1);
@@ -2318,10 +2635,13 @@ static RENDER_HOT unsigned sort_world(unsigned count,uint16_t *offsets) {
     const uint8_t (*shaft)[2]=fog_zone==FOG_SHAFT?bsp_scene.triangle_zones:NULL;
     if(shaft)size*=2;
 #endif
+#ifdef HAVE_WORLD_MIPS
+    if(mip_faces)size=WORLD_BATCHES;
+#endif
     /* Mark occupied buckets in MSB-first order. CLZ iterates only live
      * material keys, still in ascending order. The extra key terminates
      * the final range, including the empty-world case. */
-    unsigned live[(MATERIAL_BATCHES*2+31)/32]={0};
+    unsigned live[(WORLD_BATCHES+31)/32]={0};
     memset(offsets,0,size*sizeof(*offsets));
     for(unsigned j=0;j<count;j++){
         unsigned i=visible_triangles[j];
@@ -2332,6 +2652,15 @@ static RENDER_HOT unsigned sort_world(unsigned count,uint16_t *offsets) {
 #endif
 #ifdef HAVE_CAMPAIGN
         if(shaft && shaft_face(shaft[i]))key+=MATERIAL_BATCHES;
+#endif
+#ifdef HAVE_WORLD_MIPS
+        if(mip_faces && key<MATERIAL_BATCHES && mip_slot[key/8] && mip_faces[i]){
+            unsigned state=mip_faces[i],match=state&16383;
+            unsigned range=mip_range(bsp_scene.bounds+i,retail_camera.position);
+            unsigned level=mip_choose(range,match,state>>14);
+            mip_faces[i]=match|(level<<14);
+            if(level)key=MIP_FIRST+2*((level-1)*MIP_LIMIT+mip_slot[key/8]-1)+(key&1);
+        }
 #endif
         keys[j]=(uint16_t)key;
         if(!offsets[key]++)live[key>>5]|=0x80000000u>>(key&31);
@@ -2644,8 +2973,8 @@ static inline __attribute__((always_inline)) void draw_textured_world_faces(
     /* Preserve texture contrast at the mouth, even at pulse minimum. */
     unsigned shade=0;
     if(fog_zone==FOG_SHAFT && shaft_face(bsp_scene.triangle_zones[order[start]])){
-        unsigned level=duct_color.g/5;
-        unsigned floor=8+(duct_entry+8)/16;
+        unsigned level=duct_color.g/3;
+        unsigned floor=inside_shaft?10:9;
         shade=RGB15(4+floor+duct_color.r/3,5+floor+level,5+floor+duct_color.b/3);
     }
 #endif
@@ -2700,6 +3029,56 @@ static inline __attribute__((always_inline)) void draw_textured_world_faces(
 static ITCM_CODE __attribute__((target("arm"),noinline)) void draw_textured_world_batch(
     const uint16_t *order,unsigned start,unsigned end,unsigned batch) {
     draw_textured_world_faces(order,start,end,0,batch&1);
+}
+#endif
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+#ifdef HAVE_SURFACE_DETAIL
+/* Keep a whole bucket together on overflow. Never discard geometry or
+ * consume the slots reserved for the sprite pool. */
+static int queue_surface(const uint16_t *order,unsigned start,unsigned end,unsigned key){
+    if(!bsp_scene.bounds || end-start>BLEND_CAP-(FX_LIMIT-FX_BASE)-blend_count)return 0;
+    for(unsigned j=start;j<end;j++){
+        const SceneBounds *b=bsp_scene.bounds+order[j];
+        int32_t p[3];
+        for(int k=0;k<3;k++)p[k]=(b->low[k]+b->high[k])/2;
+        blend_insert(blends,blend_count++,(BlendEntry){blend_depth(p),j,key});
+    }
+    return 1;
+}
+#endif
+static void draw_blends(const uint16_t *order){
+    for(unsigned j=0;j<blend_count;j++){
+        BlendEntry e=blends[j];
+        if(e.key==UINT16_MAX){
+            emit_sprite(sprites+e.index);
+            continue;
+        }
+#ifdef HAVE_DISPERSION_ASSETS
+        if(e.key&BLEND_BOLT){
+            emit_bolt(campaign.projectiles+e.index,e.key&64,e.key&63);
+            continue;
+        }
+#endif
+        if(e.key&BLEND_RING){
+            emit_ring(campaign.effects+e.index,e.key&63);
+            continue;
+        }
+#ifdef HAVE_SURFACE_DETAIL
+        _Static_assert(MATERIAL_BATCHES*2<BLEND_RING,"reserved blend keys");
+        /* Regroup adjacent equal materials after sorting. No reordering
+         * across water, glass, fog boundaries or interleaved effects. */
+        static uint16_t faces[BLEND_CAP-(FX_LIMIT-FX_BASE)];
+        unsigned n=0;
+        faces[n++]=order[e.index];
+        while(j+1<blend_count && blends[j+1].key==e.key)
+            faces[n++]=order[blends[++j].index];
+        unsigned batch=e.key%MATERIAL_BATCHES;
+        unsigned fog=e.key>=MATERIAL_BATCHES || fog_zone>=FOG_BROWN?POLY_FOG:0;
+        detail_world_draw(fog,batch,faces,0,n);
+        /* Raw map binds bypass the libnds active-texture cache. */
+        if(j+1==blend_count || blends[j+1].key>=BLEND_RING)glBindTexture(0,0);
+#endif
+    }
 }
 #endif
 static void bsp_view(void) {
@@ -2775,14 +3154,14 @@ static void bsp_view(void) {
     }
     SceneStats stats=cached_stats;
 #ifdef HAVE_CAMPAIGN
-    zone_fog(stats.zones);
     flash_tick(&flashes,&campaign,stats.zones,&combat,&retail_camera);
+    zone_fog(stats.zones);
 #ifdef HAVE_TEXTURES
     flash_extra_polys=flash_extra_vertices=flash_spare_polys=flash_spare_vertices=0;
     fan_step=fan_extra_polys=fan_extra_vertices=0;
     small_lights=0;
     if(bsp_scene.bounds)for(unsigned j=0;j<flashes.count;j++)
-        if(flashes.lights[j].radius<=HIT_RADIUS)small_lights|=1u<<j;
+        if(flashes.lights[j].radius<=HIT_RADIUS || flashes.lights[j].moving==2)small_lights|=1u<<j;
 #endif
 #endif
 #if defined(HAVE_CAMPAIGN) && defined(HAVE_VORTEX_PROPS)
@@ -2822,7 +3201,7 @@ static void bsp_view(void) {
     unsigned models=prop_polygons+pickup_polys,model_vertices=prop_points+pickup_points;
     /* Trim only the far end of the selected world list when a visible model
      * actually needs its reserved space. */
-    while(stats.drawn && (prop_budget<models || prop_vertices<model_vertices)){
+    while(stats.drawn>protected_faces && (prop_budget<models || prop_vertices<model_vertices)){
         unsigned id=visible_triangles[--stats.drawn];
         unsigned count=bsp_scene.flags[id]&16?4:3;
         stats.vertices-=count;stats.source_triangles-=count-2;
@@ -2855,7 +3234,7 @@ static void bsp_view(void) {
     glMatrixMode(GL_MODELVIEW);
     m4x4 view_matrix={{r[0],u[0],-f[0],0,r[1],u[1],-f[1],0,r[2],u[2],-f[2],0,0,0,0,4096}};
     glLoadMatrix4x4(&view_matrix);
-    if(ny_sky_count && textures_ready)ny_sky_draw();
+    if(ny_sky_count && textures_ready)ny_sky_draw(f[1],u[1]);
     glScalef32(bsp_scene.view_scale,bsp_scene.view_scale,bsp_scene.view_scale);
     glTranslate3f32(-retail_camera.position[0],-retail_camera.position[1],-retail_camera.position[2]);
     glBindTexture(0,0);
@@ -2864,9 +3243,9 @@ static void bsp_view(void) {
     unsigned batch_count=1;
     const uint16_t *draw_order=visible_triangles;
 #ifdef HAVE_TEXTURES
-    static uint16_t offsets[MATERIAL_BATCHES*2+1];
+    static uint16_t offsets[WORLD_BATCHES+1];
     static unsigned active_batches;
-    _Static_assert(MATERIAL_BATCHES*2<=UINT16_MAX,"Material table too large");
+    _Static_assert(WORLD_BATCHES<=UINT16_MAX,"Material table too large");
     if (textures_ready) {
         /* Small changes of pose often produce exactly the same ordered
          * list. Reuse its buckets and strip links only on a full match. */
@@ -2874,7 +3253,14 @@ static void bsp_view(void) {
         static unsigned prior_count,prior_generation;
         static int prior_shaft;
         int shaft=fog_zone==FOG_SHAFT;
-        if(prior_generation!=scene_generation || prior_shaft!=shaft || prior_count!=stats.drawn ||
+#ifdef HAVE_WORLD_MIPS
+        static int32_t prior_eye[3];
+        int moved=mip_faces && memcmp(prior_eye,retail_camera.position,sizeof(prior_eye));
+        if(moved)memcpy(prior_eye,retail_camera.position,sizeof(prior_eye));
+#else
+        int moved=0;
+#endif
+        if(moved || prior_generation!=scene_generation || prior_shaft!=shaft || prior_count!=stats.drawn ||
            (visibility_changed && memcmp(prior_order,visible_triangles,stats.drawn*sizeof(*prior_order)))){
             memcpy(prior_order,visible_triangles,stats.drawn*sizeof(*prior_order));
             prior_count=stats.drawn;prior_generation=scene_generation;prior_shaft=shaft;
@@ -2897,12 +3283,18 @@ static void bsp_view(void) {
 #endif
 #if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
     unsigned glow_materials=0;
+    blend_count=sprite_count=0;
+    scene_axes(&retail_camera,blend_f,blend_r,blend_u);
 #endif
 #if defined(HAVE_CAMPAIGN) && defined(HAVE_TEXTURES)
     world_saved=0;
 #endif
 #ifdef HAVE_TEXTURES
     int previous_binding=-1;
+#ifdef HAVE_WORLD_MIPS
+    unsigned mip_level=0;
+    mip_stats[2]=mip_stats[3]=mip_stats[4]=0;
+#endif
 #endif
     for (unsigned slot=0;slot<batch_count;slot++) {
         unsigned batch_end=offsets[1];
@@ -2916,16 +3308,34 @@ static void bsp_view(void) {
             key=batch_indices[slot];
             batch_end=offsets[batch_indices[slot+1]];
             batch=key;
+            int mip_name=0;
+#ifdef HAVE_WORLD_MIPS
+            if(key>=MIP_FIRST){
+                unsigned index=(key-MIP_FIRST)>>1;
+                unsigned level=1+index/MIP_LIMIT;
+                const WorldMip *tile=mip_tiles+index%MIP_LIMIT;
+                if(level!=mip_level){mip_matrix(level);mip_level=level;}
+                mip_name=tile->names[level-1];
+                batch=tile->material*8+4+(key&1);
+            }else
+#endif
             if(key>=MATERIAL_BATCHES){batch-=MATERIAL_BATCHES;world_fog=POLY_FOG;}
 #if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
             if(batch/8==MAT_LAMPS)glow_materials|=1;
             if(batch/8==MAT_ARC)glow_materials|=2;
+#ifdef HAVE_SURFACE_DETAIL
+            if((alpha_material[batch/8] || (current_map && (batch/8==50 || batch/8==59))) &&
+               queue_surface(draw_order,offsets[key],batch_end,key))continue;
+#endif
 #endif
             /* Triangle and quad buckets share texture state. Detail
              * batches issue their own binds, so invalidate after those. */
-            int binding=(int)(batch&~1u);
+#ifdef HAVE_WORLD_MIPS
+            mip_stats[2+mip_level]+=batch_end-offsets[key];
+#endif
+            int binding=(int)((mip_name?key:batch)&~1u);
             if(binding!=previous_binding){
-                bind_map(game_texture_for(batch/8),batch&2);
+                bind_map(mip_name?mip_name:game_texture_for(batch/8),batch&2);
                 previous_binding=binding;texture_binds++;
             }
         }
@@ -2938,11 +3348,8 @@ static void bsp_view(void) {
         if(current_map && batch/8==50){alpha=21;id=32;}
         if(current_map && batch/8==59){alpha=14;id=33;}
 #ifdef HAVE_TEXTURES
-        /* The two tall waterfall quads nearly coincide with the rock.
-         * Bias only their raster position along the shared outward normal.
-         * BSP bounds, collision and lighting stay in authored coordinates. */
         int waterfall=textures_ready && current_map && batch/8==60;
-        if(waterfall){glPushMatrix();glTranslate3f32(16,0,-24);}
+        if(waterfall)waterfall_begin(draw_order,offsets[key],batch_end);
 #endif
         glPolyFmt(world_fog|POLY_RENDER_FAR_POLYS|POLY_ALPHA(alpha)|POLY_CULL_NONE|POLY_ID(id));
         glBegin(bsp_scene.flags[first]&16 ? GL_QUADS : GL_TRIANGLES);
@@ -2950,7 +3357,7 @@ static void bsp_view(void) {
         if(textures_ready){
             draw_textured_world_batch(draw_order,offsets[key],batch_end,batch);
             glEnd();
-            if(waterfall)glPopMatrix(1);
+            if(waterfall)waterfall_end();
             continue;
         }
 #endif
@@ -2966,6 +3373,10 @@ static void bsp_view(void) {
         }
         glEnd();
     }
+#ifdef HAVE_WORLD_MIPS
+    if(mip_level)mip_matrix(0);
+    if(probe_sequence)DC_FlushRange(mip_stats,sizeof(mip_stats));
+#endif
     #ifdef HAVE_CAMPAIGN
     movers_draw();
 #ifdef HAVE_TEXTURES
@@ -2979,7 +3390,7 @@ static void bsp_view(void) {
 #ifdef HAVE_DISPERSION_ASSETS
     powerups_draw();
 #endif
-    submitted_geometry=stats.drawn+mover_drawn+ny_sky_count
+    submitted_geometry=stats.drawn+mover_drawn+ny_sky_count+ny_horizon()
 #ifdef HAVE_TEXTURES
         +flash_extra_polys+fan_extra_polys
 #endif
@@ -2990,7 +3401,7 @@ static void bsp_view(void) {
         +powerup_polygons
 #endif
         ;
-    submitted_vertices=stats.vertices+mover_points+ny_sky_vertices
+    submitted_vertices=stats.vertices+mover_points+ny_sky_vertices+4*ny_horizon()
 #ifdef HAVE_TEXTURES
         +flash_extra_vertices+fan_extra_vertices-world_saved
 #endif
@@ -3002,7 +3413,7 @@ static void bsp_view(void) {
 #endif
         ;
     #endif
-    fx_polygons=4;fx_vertices=14;fx_omitted=0;
+    fx_polygons=FX_BASE;fx_vertices=14;fx_omitted=0;
     effects_draw();
 #if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
     world_effects_draw();
@@ -3011,12 +3422,13 @@ static void bsp_view(void) {
     reserved+=debris_drawn;reserved_vertices+=debris_points;
 #endif
 #ifdef HAVE_WEAPONS
-    if(combat.weapon>=0 && combat.weapon<2){
+    if(!campaign.dead && combat.weapon>=0 && combat.weapon<2){
         reserved+=weapon_meshes[combat.weapon].polygons;
         reserved_vertices+=weapon_cost(combat.weapon);
     }
 #endif
     glow_pass(glow_materials,submitted_geometry+reserved,submitted_vertices+reserved_vertices);
+    draw_blends(draw_order);
 #endif
 #ifdef HAVE_DEBRIS
     debris_draw();
@@ -3024,7 +3436,7 @@ static void bsp_view(void) {
 #ifdef HAVE_WEAPONS
     weapon_draw();
 #endif
-    unsigned polygons=weapon_polygons+fx_polygons-4;
+    unsigned polygons=weapon_polygons+fx_polygons-FX_BASE;
     unsigned vertices=weapon_vertices+fx_vertices-14;
     unsigned omitted=stats.omitted+fx_omitted;
 #ifdef HAVE_CAMPAIGN
@@ -3049,7 +3461,11 @@ static void bsp_view(void) {
 #endif
     static unsigned diagnostic_frame;
     if(diagnostic_frame++%6==0)diagnostics_geometry();
+#if defined(HAVE_WORLD_EFFECTS) && defined(HAVE_CAMPAIGN)
+    glFlush(GL_TRANS_MANUALSORT);
+#else
     glFlush(0);
+#endif
 #ifdef HAVE_CAMPAIGN
     profile_submission=timer_elapsed(submission_start);
     sample.visibility+=profile_visibility;
@@ -3058,9 +3474,12 @@ static void bsp_view(void) {
     render_epoch++; /* Even: telemetry describes one completed submission. */
     if(probe_sequence) {
         memory_stats();unsigned values[32]={probe_sequence,render_epoch,stats.drawn,stats.omitted,stats.visited,
-            0,0,0,0,0,0,0,0, /* No reflection pass in the production renderer. */
+            0,0,0,0,0,0,0,0, /* 8..12 count selected enemy meshes by tier. */
             fps,profile_visibility,profile_submission,ram_free_bytes,submitted_vertices,world_source_triangles,world_omitted_triangles,
-            prop_polygons,prop_omitted,mover_drawn,lod_near,lod_medium,lod_far,prop_portal_culled,prop_occlusion_culled,texture_vram_bytes,palette_vram_bytes};
+            prop_polygons,prop_omitted,mover_drawn,lod_near,lod_medium,lod_far,prop_portal_culled,prop_occlusion_culled,texture_vram_bytes,palette_vram_bytes,
+            enemy_candidates,enemy_missed};
+        for(unsigned j=0;j<enemy_candidates;j++)
+            if(threats[j].level<ENEMY_SKIP)values[8+threats[j].level]++;
         for(unsigned j=0;j<32;j++)renderer_probe.result[j]=values[j];
         DC_FlushRange((const void *)renderer_probe.result,128);
 #ifdef RENDER_BENCHMARK
@@ -3298,6 +3717,7 @@ static void switch_campaign_map(int next,const char *portal) {
     unsigned skill=campaign.skill;
     int health=campaign_player.health,armor=campaign_player.armor,translator=campaign.has_translator;
     ItemAmounts items=campaign.items;
+    Survival carried=campaign.survival;
     int armor_absorption=campaign.armor_absorption;
     translator_restore(bottom);
 #ifdef HAVE_GAME_MENU
@@ -3315,6 +3735,9 @@ static void switch_campaign_map(int next,const char *portal) {
 #endif
 #ifdef HAVE_SURFACE_DETAIL
     detail_release();
+#endif
+#ifdef HAVE_WORLD_MIPS
+    mip_release();
 #endif
     props_release();
     ny_release();
@@ -3335,6 +3758,9 @@ static void switch_campaign_map(int next,const char *portal) {
     detail_init();
 #endif
     props_init();
+#ifdef HAVE_WORLD_MIPS
+    mip_load();
+#endif
     scene_reset(&bsp_scene,&retail_camera);
     if (!player_reset(&campaign_player,&bsp_scene,loaded_map.unit_scale_q16) || !campaign_init(&campaign,&loaded_map,translator)) {
 #ifdef HAVE_GAME_MENU
@@ -3346,9 +3772,11 @@ static void switch_campaign_map(int next,const char *portal) {
 #ifdef HAVE_GAME_MENU
     loading_progress(90);
 #endif
-    campaign.skill=skill;
-    if(current_map)nyleve_skill(&campaign);
+    campaign_start_skill(&campaign,skill,vblank_counter);
     campaign.items=items;campaign.armor_absorption=armor_absorption;
+    campaign.survival.vest=carried.vest;campaign.survival.kevlar=carried.kevlar;
+    campaign.survival.light_ticks=carried.light_ticks;
+    if(carried.submerged)campaign.items.active&=~(1u<<ITEM_SCUBA);
     campaign_player.health=health;campaign_player.armor=armor;
     campaign_player.dynamic_open=campaign_open;campaign_player.dynamic_context=&campaign;
     if (portal && *portal) {
@@ -3404,6 +3832,12 @@ static void load_checkpoint(Snapshot *save){
     free(save);
     loading_end();
     consoleClear();
+}
+static void test_loadout(void){
+    if(!current_map)return;
+    campaign.has_translator=1;
+    combat.owned=1;combat.weapon=0;combat.ammo[0]=dispersion_max_ammo(&combat);
+    dispersion_select(&combat);
 }
 static int choose_game(int playing,Snapshot **save){
     for(;;){
@@ -3462,6 +3896,7 @@ int main(void) {
     storage_init(&menu_settings);
     // Keep the castle and the resident campaign map in separate heap lifetimes.
     Snapshot *save=NULL;
+    int test_falls=0;
     if(mounted){
         loading_progress(25);
 #ifdef HAVE_AUDIO
@@ -3469,8 +3904,8 @@ int main(void) {
 #endif
         loading_progress(65);
         glEnable(GL_TEXTURE_2D);
-        choose_game(0,&save);
-        if(!save)loading_begin("Loading","VORTEX RIKERS");
+        test_falls=choose_game(0,&save)==MENU_NYLEVE;
+        if(!save)loading_begin("Loading",test_falls?"NYLEVE FALLS":"VORTEX RIKERS");
 #ifdef HAVE_AUDIO
         mmStop();
         swiWaitForVBlank();swiWaitForVBlank();
@@ -3513,6 +3948,9 @@ int main(void) {
     debris_init();
 #endif
 #endif
+#endif
+#ifdef HAVE_WORLD_MIPS
+    mip_load();
 #endif
 #if defined(HAVE_AUDIO) && !defined(HAVE_GAME_MENU)
     audio_init();
@@ -3571,13 +4009,20 @@ int main(void) {
 #endif
 #ifdef HAVE_GAME_MENU
     apply_distance();
-    campaign.skill=menu_settings.skill;
+    campaign_start_skill(&campaign,menu_settings.skill,vblank_counter);
     console_open=menu_settings.stats;
 #ifdef HAVE_AUDIO
     mmLoad(MOD_VORTEX);
     mmSetEffectsVolume(menu_settings.sound*128);
     start_map_music();
 #endif
+    /* Match checkpoint startup. Reserve the Vortex working set first so
+     * returning from NyLeve never needs a larger contiguous allocation. */
+    if(test_falls){
+        campaign_player.health=100;
+        switch_campaign_map(1,NULL);
+        test_loadout();
+    }
     if(save)load_checkpoint(save);
     loading_end();
 #endif
@@ -3596,8 +4041,13 @@ int main(void) {
         diagnostics_poll();
         unsigned held=keysHeld(), down=keysDown();
 #ifdef HAVE_GAME_MENU
-        int new_game=0;
-        if((down&KEY_START) && !(held&KEY_SELECT)){
+        int new_game=0,retry=0;
+        static int recovery_shown;
+        if(!campaign.dead)recovery_shown=0;
+        int recover=campaign.dead && campaign.death_ticks>=60 &&
+            ((!recovery_shown && campaign.death_ticks>=120) || (down&(KEY_L|KEY_R|KEY_B|KEY_START)));
+        if(recover || (!campaign.dead && (down&KEY_START) && !(held&KEY_SELECT))){
+            recovery_shown=recover;
 #ifdef HAVE_AUDIO
             sync_music_volume(1);
 #ifdef HAVE_ACTOR_AUDIO
@@ -3606,7 +4056,11 @@ int main(void) {
 #endif
             int previous_stats=menu_settings.stats;
             save=NULL;
-            new_game=choose_game(1,&save)==MENU_NEW;
+            int choice=choose_game(recover?2:1,&save);
+            if(choice==MENU_RETRY){
+                retry=1;choice=current_map?MENU_NYLEVE:MENU_NEW;
+            }
+            new_game=choice==MENU_NEW || choice==MENU_NYLEVE;
             apply_distance();
 #ifdef HAVE_ACTOR_AUDIO
             if(!menu_settings.reverb)zone_reverb(0);
@@ -3622,8 +4076,9 @@ int main(void) {
             last_simulation_vblank=vblank_counter;
             if(!new_game)continue;
             translator_restore(bottom);
-            if(current_map)switch_campaign_map(0,NULL);
-            else loading_begin("Loading","VORTEX RIKERS");
+            int target=choice==MENU_NYLEVE;
+            if(current_map!=target)switch_campaign_map(target,NULL);
+            else loading_begin("Loading",target?"NYLEVE FALLS":"VORTEX RIKERS");
             down=held=0;
         }
 #endif
@@ -3725,12 +4180,15 @@ int main(void) {
         } else touching=0;
         if (show_bsp) {
 #ifdef HAVE_CAMPAIGN
-            if ((down&KEY_START) && (held&KEY_SELECT)) {
+            if (!campaign.dead && (down&KEY_START) && (held&KEY_SELECT)) {
                 switch_campaign_map(current_map^1,NULL);touching=0;last_simulation_vblank=vblank_counter;continue;
             }
 #endif
 #ifdef HAVE_BSP
             int reset=(down&KEY_SELECT) && (held&KEY_L) && (held&KEY_R);
+#ifdef HAVE_CAMPAIGN
+            if(campaign.dead)reset=0;
+#endif
 #ifdef HAVE_GAME_MENU
             reset|=new_game;
 #endif
@@ -3743,9 +4201,11 @@ int main(void) {
                 start_map_music();
 #endif
                 unsigned skill=campaign.skill;
+#ifdef HAVE_GAME_MENU
+                if(new_game && !retry)skill=menu_settings.skill;
+#endif
                 campaign_release(&campaign);campaign_init(&campaign,&loaded_map,0);
-                campaign.skill=skill;
-                if(current_map)nyleve_skill(&campaign);
+                campaign_start_skill(&campaign,skill,vblank_counter);
                 prepare_model_lights();
 #ifdef HAVE_ACTOR_AUDIO
                 audio_prepare_map();
@@ -3764,7 +4224,7 @@ int main(void) {
             }
 #ifdef HAVE_GAME_MENU
             if(new_game){
-                campaign.skill=menu_settings.skill;
+                test_loadout();
                 loading_end();last_simulation_vblank=vblank_counter;continue;
             }
 #else
@@ -3784,14 +4244,25 @@ int main(void) {
 #endif
 #ifdef HAVE_CAMPAIGN
 #ifdef HAVE_AUDIO
-                int old_health=campaign_player.health,old_vertical=campaign_player.velocity[1];unsigned old_landings=campaign_player.landings;
+                int old_health=campaign_player.health;
+                unsigned old_landings=campaign_player.landings;
 #endif
                 player_tick(&campaign_player,&bsp_scene,&retail_camera,!!(held&KEY_UP)-!!(held&KEY_DOWN),
-                            !!(held&KEY_RIGHT)-!!(held&KEY_LEFT),tick==0 && !!(down&KEY_B),
+                            !!(held&KEY_RIGHT)-!!(held&KEY_LEFT),campaign_player.swimming?!!(held&KEY_B):(tick==0 && !!(down&KEY_B)),
                             (int)((key_turn+(turn-key_turn)/simulation_ticks)*5215.189f),
                             (int)(look/simulation_ticks*5215.189f));
                 tick_weapon_bob();
+#ifdef HAVE_AUDIO
+                int speed=campaign_player.landing_speed;
+#endif
                 campaign_tick(&campaign,&campaign_player,&combat,&retail_camera);
+                if(campaign.dead){
+                    campaign.show_message=0;
+                    combat.flash=combat.beam_life=combat.impact_life=0;
+                    campaign_death_view(&campaign,&campaign_player,&retail_camera,
+                        (int)((key_turn+(turn-key_turn)/simulation_ticks)*5215.189f),
+                        (int)(look/simulation_ticks*5215.189f));
+                }
 #ifdef HAVE_WEAPONS
                 if((combat.owned&2) && !mag_model){
                     if((int)(campaign.ticks-mag_retry_tick)>=0 || campaign.ticks<2){
@@ -3800,9 +4271,8 @@ int main(void) {
                 }
 #endif
 #ifdef HAVE_AUDIO
-                if(campaign_player.landings!=old_landings){
-                    int speed=(int)(-(int64_t)old_vertical*60/campaign_player.scale);
-                    if(speed>103){mmEffect(SFX_PLAYER_LAND);audio_landings++;}
+                if(campaign_player.landings!=old_landings && !campaign.in_water){
+                    if(speed>102){mmEffect(SFX_PLAYER_LAND);audio_landings++;}
                     if(speed>423)player_voice(SFX_PLAYER_LAND_GRUNT,1);
                 }
                 static unsigned last_pain;
@@ -3853,6 +4323,8 @@ int main(void) {
                     ) {
                     if (++step_tick%24==0) {
 #ifdef HAVE_CAMPAIGN
+                        if(campaign.skill>1 && !combat.flash)
+                            campaign_noise(&campaign,retail_camera.position,50*campaign.skill);
                         const unsigned steps[]={SFX_STONE_STEP1,SFX_STONE_STEP2,SFX_STONE_STEP3};mmEffect(steps[(step_tick/24)%3]);
 #else
                         mmEffect(SFX_METAL_STEP);

@@ -11,9 +11,9 @@ typedef struct {
 static inline unsigned debris_light(GibProbe *slots,unsigned i,const CampaignDebris *d,
                                      const Scene *s,const WorldLighting *l,const FlashLighting *f,
                                      const int32_t *p,unsigned tick) {
-    /* Only the spawned heart and carcass fragments are solid, lit meshes.
+    /* Light the heart, carcass and container meshes in the world.
      * Placed flares have indices beyond the dynamic debris pool. */
-    if(i>=32 || !l->count || (d->kind!=1 && d->kind!=3))return 32767;
+    if(i>=32 || !l->count || (d->kind!=1 && d->kind!=3 && d->kind!=CONTAINER_FRAGMENT))return 32767;
     GibProbe *g=slots+i;
     /* Life and tick advance in lockstep even when the slot is off screen. */
     unsigned expiry=tick+d->life;
@@ -88,10 +88,10 @@ static void mover_gather(MoverProbe *m,const Scene *s,const WorldLighting *l,
 static inline unsigned mover_light(MoverProbe *m,const Scene *s,const WorldLighting *l,
                                     const FlashLighting *f,const MoverState *state,
                                     const int32_t *center,unsigned tick) {
-    if(m->key!=state->key || probe_stale(&m->probe,center))
+    if(m->key!=state->key || probe_moved(&m->probe,center,l->probe_step?l->probe_step:PROBE_STEP))
         mover_gather(m,s,l,state,center,tick);
     unsigned tint=probe_evaluate(&m->probe,l,tick,6);
-    if(!f->count)return tint;
+    if(!f || !f->count)return tint;
     int32_t p[3];
     for(int k=0;k<3;k++)p[k]=center[k]+m->sample[k]-m->probe.anchor[k];
     return flash_model(f,s,p,tint);

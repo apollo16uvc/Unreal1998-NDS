@@ -13,6 +13,7 @@ typedef struct {
     struct { int32_t point[3];int open; } collision_cache[8];
     unsigned cache_count,cache_next;
     int hop_axis; /* Axis + 1 while rising against a climbable lip. */
+    int swimming,landing_speed;
 } Player;
 int player_reset(Player *p,const Scene *scene,int unit_scale_q16);
 void player_tick(Player *p,const Scene *scene,SceneCamera *camera,int forward,int strafe,int jump,int turn,int look);

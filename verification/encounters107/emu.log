@@ -1,0 +1,12 @@
+frame 555 range (2,) map (0,) near far scale (15, 9600, 35637) live (131072, 131072, 131072, 103936) VRAM 497152 0 0 1 0 38 0 0
+frame 801 range (2,) map (1,) near far scale (3, 27000, 153040) live (131072, 131072, 129024, 112128) VRAM 503296 0 0 1 1 11 0 0
+PASS skill 0 Vortex and NyLeve
+frame 522 range (2,) map (0,) near far scale (15, 9600, 35637) live (131072, 131072, 131072, 103936) VRAM 497152 0 0 1 0 38 0 0
+frame 768 range (2,) map (1,) near far scale (3, 27000, 153040) live (131072, 131072, 129024, 112128) VRAM 503296 0 0 1 1 11 0 0
+PASS skill 1 Vortex and NyLeve
+frame 533 range (2,) map (0,) near far scale (15, 9600, 35637) live (131072, 131072, 131072, 103936) VRAM 497152 0 0 1 0 38 0 0
+frame 779 range (2,) map (1,) near far scale (3, 27000, 153040) live (131072, 131072, 129024, 112128) VRAM 503296 0 0 1 1 11 0 0
+PASS skill 2 Vortex and NyLeve
+frame 544 range (2,) map (0,) near far scale (15, 9600, 35637) live (131072, 131072, 131072, 103936) VRAM 497152 0 0 1 0 38 0 0
+frame 790 range (2,) map (1,) near far scale (3, 27000, 153040) live (131072, 131072, 129024, 112128) VRAM 503296 0 0 1 1 11 0 0
+PASS skill 3 Vortex and NyLeve

@@ -1,0 +1,9 @@
+ROM 96ef9d5b2ba62cd86c72752d7b55b5a4e56b1d9f6592965b987c37097a271b52 distance 2
+door zone 5 polys 1126 verts 3156 lights 0 immersion []
+actors zone 2 polys 1741 verts 3671 lights 0 immersion []
+shot zone 2 polys 1690 verts 3630 lights 0 immersion []
+ridge zone 3 polys 1598 verts 4372 lights 0 immersion []
+valley zone 3 polys 597 verts 1339 lights 0 immersion []
+pool zone 4 polys 631 verts 1454 lights 0 immersion []
+surface zone 3 polys 595 verts 1357 lights 0 immersion []
+cave zone 6 polys 1366 verts 3747 lights 0 immersion []

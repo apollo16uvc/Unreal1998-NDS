@@ -31,5 +31,14 @@ int main(void){
     }
     s.draw_limit=1;s.draw_vertex_limit=4;
     assert(scene_visible(&s,&c,ids).drawn==1 && ids[0]==5);
+    /* A distant roof outranks tiny details without displacing either
+     * the foreground or the PVS sample. Exercise both independent caps. */
+    node.low[0]=bounds[0].low[0]=-1024;
+    node.high[0]=bounds[0].high[0]=1024;
+    for(int pass=0;pass<2;pass++){
+        s.draw_limit=pass?3:6;s.draw_vertex_limit=pass?20:10;
+        SceneStats a=scene_occluded(&s,&c,ids,bits,NULL);
+        assert(a.drawn==3 && a.protected_count==2 && ids[2]==0);
+    }
     puts("PASS late surfaces, both limits, no grid, unique IDs and accounting");
 }

@@ -1,0 +1,92 @@
+ROM 5acd0c86dc3b332aa8a8b3977f9ac6cf495c1859a510fbc8096fe50a104eeebb
+vortex world 466 0 pinned 466 models (1171, 0) lod (6, 0, 0) enemies (1, 0) tiers (1, 0, 0, 0, 0) frames 8 hardware (1673,) (3336,)
+fx_budget vortex 4 7 blends 0 coronas 0 lamps 0
+vpair world 474 0 pinned 474 models (1473, 681) lod (4, 0, 0) enemies (2, 0) tiers (2, 0, 0, 0, 0) frames 8 hardware (1979,) (3762,)
+fx_budget vpair 4 7 blends 0 coronas 0 lamps 0
+vloaded world 236 0 pinned 236 models (1432, 1030) lod (3, 0, 0) enemies (2, 0) tiers (2, 0, 0, 0, 0) frames 8 hardware (1647,) (3449,)
+fx_budget vloaded 7 10 blends 0 coronas 0 lamps 0
+vdoor world 683 0 pinned 339 models (1054, 1087) lod (1, 1, 0) enemies (2, 0) tiers (1, 1, 0, 0, 0) frames 8 hardware (1953,) (4753,)
+fx_budget vdoor 4 7 blends 0 coronas 0 lamps 0
+idle world 339 0 pinned 339 models (363, 0) lod (1, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (479,) (1585,)
+fx_budget idle 4 7 blends 6 coronas 0 lamps 0
+lights (0,) fx (0, 0, 0, 0, 0, 0)
+flash world 339 0 pinned 339 models (363, 0) lod (1, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (480,) (1589,)
+fx_budget flash 5 8 blends 6 coronas 0 lamps 0
+lights (1,) fx (-2887, -3715, 1721, 36, 1100, 8)
+amber world 339 0 pinned 339 models (363, 0) lod (1, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (480,) (1589,)
+fx_budget amber 5 8 blends 6 coronas 0 lamps 0
+lights (1,) fx (-2887, -3715, 1721, 19, 1100, 8)
+chain world 339 0 pinned 339 models (363, 0) lod (1, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (482,) (1611,)
+fx_budget chain 7 12 blends 6 coronas 0 lamps 0
+lights (5,) fx (-2887, -3715, 1721, 11, 1100, 8)
+exit world 68 0 pinned 68 models (0, 0) lod (0, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 9 hardware (63,) (238,)
+fx_budget exit 4 7 blends 0 coronas 0 lamps 0
+glass world 244 0 pinned 244 models (335, 0) lod (1, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 9 hardware (578,) (1287,)
+fx_budget glass 4 7 blends 6 coronas 0 lamps 0
+corridor world 1196 788 pinned 590 models (160, 0) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 8 hardware (1666,) (4881,)
+fx_budget corridor 4 4 blends 1 coronas 0 lamps 0
+gap world 1381 358 pinned 583 models (160, 0) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 8 hardware (1546,) (4863,)
+fx_budget gap 4 4 blends 0 coronas 0 lamps 0
+gap2 world 1397 242 pinned 602 models (200, 0) lod (0, 1, 1) enemies (2, 0) tiers (0, 0, 1, 1, 0) frames 8 hardware (1575,) (4796,)
+fx_budget gap2 4 4 blends 0 coronas 0 lamps 0
+fire world 1041 38 pinned 383 models (630, 36) lod (3, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (1191,) (3476,)
+fx_budget fire 4 4 blends 71 coronas 0 lamps 0
+plant world 357 0 pinned 357 models (87, 0) lod (2, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (448,) (1342,)
+fx_budget plant 4 4 blends 49 coronas 0 lamps 0
+falls world 60 0 pinned 60 models (215, 0) lod (4, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (155,) (470,)
+fx_budget falls 4 4 blends 15 coronas 0 lamps 0
+bird world 519 0 pinned 262 models (60, 0) lod (2, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (604,) (1877,)
+fx_budget bird 4 4 blends 26 coronas 0 lamps 0
+tree world 119 0 pinned 119 models (156, 0) lod (6, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (305,) (776,)
+fx_budget tree 4 4 blends 5 coronas 0 lamps 0
+hearth world 627 0 pinned 432 models (66, 0) lod (1, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (765,) (2276,)
+fx_budget hearth 4 4 blends 2 coronas 0 lamps 0
+wings world 519 0 pinned 262 models (81, 0) lod (3, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 8 hardware (625,) (1910,)
+fx_budget wings 4 4 blends 26 coronas 0 lamps 0
+pan0 world 1015 0 pinned 409 models (538, 0) lod (3, 0, 0) enemies (1, 0) tiers (1, 0, 0, 0, 0) frames 8 hardware (1658,) (4130,)
+fx_budget pan0 8 8 blends 6 coronas 4 lamps 0
+pan1 world 1285 62 pinned 460 models (284, 62) lod (1, 1, 0) enemies (1, 0) tiers (0, 1, 0, 0, 0) frames 9 hardware (1727,) (4777,)
+fx_budget pan1 8 8 blends 6 coronas 4 lamps 0
+pan2 world 1372 471 pinned 541 models (160, 100) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 8 hardware (1771,) (5277,)
+fx_budget pan2 7 7 blends 5 coronas 3 lamps 0
+pan3 world 1372 503 pinned 575 models (160, 100) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 8 hardware (1772,) (5228,)
+fx_budget pan3 7 7 blends 5 coronas 3 lamps 0
+pan4 world 1373 471 pinned 557 models (160, 100) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 9 hardware (1766,) (5212,)
+fx_budget pan4 6 6 blends 4 coronas 2 lamps 0
+pan5 world 1379 535 pinned 604 models (160, 0) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 9 hardware (1762,) (5196,)
+fx_budget pan5 6 6 blends 4 coronas 2 lamps 0
+pan6 world 1379 479 pinned 637 models (160, 0) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 9 hardware (1723,) (5259,)
+fx_budget pan6 6 6 blends 2 coronas 2 lamps 0
+stair world 1099 135 pinned 310 models (366, 0) lod (1, 1, 0) enemies (2, 0) tiers (1, 1, 0, 0, 0) frames 9 hardware (1576,) (4422,)
+fx_budget stair 4 4 blends 2 coronas 0 lamps 0
+rear world 76 0 pinned 76 models (438, 0) lod (1, 0, 0) enemies (1, 0) tiers (1, 0, 0, 0, 0) frames 9 hardware (607,) (1133,)
+fx_budget rear 6 6 blends 2 coronas 2 lamps 0
+near world 1457 325 pinned 593 models (160, 0) lod (0, 1, 0) enemies (1, 0) tiers (0, 0, 1, 0, 0) frames 9 hardware (1733,) (5105,)
+fx_budget near 4 4 blends 0 coronas 0 lamps 0
+group1 world 1261 36 pinned 457 models (308, 38) lod (1, 1, 0) enemies (1, 0) tiers (0, 1, 0, 0, 0) frames 9 hardware (1761,) (4826,)
+fx_budget group1 8 8 blends 6 coronas 4 lamps 0
+group2 world 1163 134 pinned 457 models (406, 100) lod (0, 2, 0) enemies (2, 0) tiers (0, 1, 1, 0, 0) frames 9 hardware (1761,) (4712,)
+fx_budget group2 8 8 blends 6 coronas 4 lamps 0
+group3 world 1161 136 pinned 457 models (408, 100) lod (0, 3, 0) enemies (3, 0) tiers (0, 0, 3, 0, 0) frames 9 hardware (1718,) (4693,)
+fx_budget group3 8 8 blends 6 coronas 4 lamps 0
+group4 world 1139 158 pinned 457 models (430, 100) lod (0, 2, 2) enemies (4, 0) tiers (0, 0, 2, 2, 0) frames 9 hardware (1710,) (4696,)
+fx_budget group4 8 8 blends 6 coronas 4 lamps 0
+hill1 world 934 59 pinned 409 models (337, 0) lod (2, 0, 0) enemies (1, 0) tiers (1, 0, 0, 0, 0) frames 8 hardware (1636,) (4307,)
+fx_budget hill1 8 8 blends 139 coronas 4 lamps 0
+hill2 world 905 88 pinned 409 models (492, 21) lod (0, 2, 0) enemies (2, 0) tiers (0, 2, 0, 0, 0) frames 8 hardware (1755,) (4445,)
+fx_budget hill2 4 4 blends 135 coronas 0 lamps 0
+hill3 world 877 116 pinned 409 models (520, 21) lod (0, 3, 0) enemies (3, 0) tiers (0, 1, 2, 0, 0) frames 8 hardware (1755,) (4436,)
+fx_budget hill3 4 4 blends 135 coronas 0 lamps 0
+hill4 world 861 132 pinned 409 models (536, 21) lod (0, 3, 1) enemies (4, 0) tiers (0, 0, 3, 1, 0) frames 8 hardware (1755,) (4443,)
+fx_budget hill4 4 4 blends 135 coronas 0 lamps 0
+hill5 world 845 148 pinned 409 models (552, 21) lod (0, 2, 3) enemies (5, 0) tiers (0, 0, 2, 3, 0) frames 8 hardware (1755,) (4443,)
+fx_budget hill5 4 4 blends 135 coronas 0 lamps 0
+fade 3000 [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
+fade 2950 [16, 14, 12, 10, 8, 6, 4, 2, 0]
+fade 3000 [4, 6, 8, 10, 12, 14, 16, 18, 20]
+layers world 34 0 pinned 34 models (0, 0) lod (0, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 9 hardware (148,) (450,)
+fx_budget layers 15 15 blends 19 coronas 0 lamps 0
+lights (1,) fx (678, -4192, 3836, 17, 1, 104)
+saturated world 34 0 pinned 34 models (0, 0) lod (0, 0, 0) enemies (0, 0) tiers (0, 0, 0, 0, 0) frames 9 hardware (189,) (614,)
+fx_budget saturated 56 56 blends 32 coronas 0 lamps 0
+lights (8,) fx (678, -4192, 3836, 17, 1, 104)

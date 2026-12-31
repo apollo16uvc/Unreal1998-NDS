@@ -12,15 +12,26 @@ inputs = sorted(audio.glob('*.wav'))
 female = {p.name:p for p in Path("prebuilt/female").glob("*.wav")}
 assert len(female)==6
 inputs = [female.get(f.name,f) for f in inputs]
-menu = ["MENU_MOVE", "MENU_ENTER", "THUNDER", "FLIGHT_MFLARE2", "FLIGHT_SWMP10", "FLIGHT_WIND01"]
-assert inputs and set(ids) == {f.stem.upper() for f in inputs} | set(menu)
-for name in menu:
-    index = int(ids[name])
+# Direct WAVs are appended after the staged campaign effects. Only the
+# three sustained flyby ambience samples should loop.
+direct = [Path('prebuilt', name+'.wav') for name in
+          ('menu_move', 'menu_enter', 'thunder', 'flight_mflare2', 'flight_swmp10', 'flight_wind01')]
+ny = sorted(Path('prebuilt/nyleve').glob('*.wav'))
+assert len(ny) == 18
+direct += ny + [Path('prebuilt/flight_call2b.wav'), Path('prebuilt/flight_cough1n.wav')]
+names = [f.stem.upper() for f in inputs + direct]
+samples, = struct.unpack_from('<H', bank)
+assert inputs and len(names) == len(ids) == len(set(names))
+assert ids == {name: str(index) for index, name in enumerate(names, samples-len(names))}
+for path in direct:
+    index = int(ids[path.stem.upper()])
     start, = struct.unpack_from("<I", bank, 12 + 4*index)
     fmt, loop, base = struct.unpack_from("<BBH", bank, start+16)
-    with wave.open("prebuilt/"+name.lower()+".wav") as wav:
-        assert fmt == 0 and loop == (1 if name.startswith("FLIGHT_") else 2), name
-        assert abs(base - wav.getframerate()/32) <= 1, name
+    ambient = path.stem in ('flight_mflare2', 'flight_swmp10', 'flight_wind01')
+    with wave.open(str(path)) as wav:
+        assert fmt == 0 and loop == (1 if ambient else 2), path
+        assert abs(base - wav.getframerate()/32) <= 1, path
+print(f'Validated {len(direct)} direct effects including {len(ny)} NyLeve effects')
 header = (staged / 'actor_sound_ids.h').read_text()
 names = re.findall(r'SFX_(ACTOR_\d+)', header)
 sizes = list(map(int, re.search(r'actor_sound_bytes\[\]=\{([^}]+)', header)[1].split(',')))

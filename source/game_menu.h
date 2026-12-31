@@ -1,7 +1,7 @@
 #ifndef GAME_MENU_H
 #define GAME_MENU_H
 #include "view_range.h"
-enum { MENU_RESUME=1, MENU_NEW, MENU_LOAD, MENU_SAVE=MENU_LOAD+3 };
+enum { MENU_RETRY=-1, MENU_RESUME=1, MENU_NEW, MENU_NYLEVE, MENU_LOAD, MENU_SAVE=MENU_LOAD+3 };
 typedef struct {
     int sensitivity,inverted,bob,stats,music,sound,brightness,fps_cap;
     int distance,reverb,skill,crosshair;

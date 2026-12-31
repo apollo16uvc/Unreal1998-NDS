@@ -33,8 +33,10 @@ static void feedback_test(void) {
     for(int shot=0;shot<3;shot++) {
         c.projectiles[0]=(CampaignProjectile){.position={0,65536,0},.velocity={150*65536,0,0},.life=360,.damage=15};
         campaign_tick(&c,&p,&b,&camera);
-        assert(c.cues[c.cue_count-1].kind==CUE_IMPACT);
-        assert(c.cues[c.cue_count-1].point[0]>=99 && c.cues[c.cue_count-1].point[0]<=101);
+        unsigned end=c.cue_count;
+        if(shot==2){assert(end && c.cues[end-1].kind==CUE_GIB);end--;}
+        assert(end && c.cues[end-1].kind==CUE_IMPACT);
+        assert(c.cues[end-1].point[0]>=99 && c.cues[end-1].point[0]<=101);
     }
     assert(c.states[0].used);
     unsigned chunks=0;
