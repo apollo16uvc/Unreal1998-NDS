@@ -242,10 +242,17 @@ int save_restore(const Snapshot *s,Campaign *c,Player *p,Combat *b,SceneCamera *
     memcpy(c->states,s->states,s->actors*sizeof(ActorState));
     if(c->flock_count){
         memset(c->states+s->actors,0,c->flock_count*sizeof(ActorState));
+        memset(c->flock,0,2*c->flock_count*sizeof(FlockRoute));
         /* Pre-R87 slots contain unused class records in place of scripts. */
         for(unsigned i=0;i<s->actors;i++){
             const ActorDef *a=c->map->actors+i;
             ActorState *state=c->states+i;
+            /* Earlier rabbits stored a future movement deadline and vertical
+             * velocity. Restart only those old movements from a safe pose. */
+            if(a->type==ACTOR_RABBIT && (state->phase==NY_MOVE || state->phase==NY_FLEE) &&
+               state->timer>c->ticks){
+                state->phase=NY_IDLE;state->touched=0;state->timer=c->ticks;
+            }
             if(a->type==ACTOR_BIRD && !state->health && state->phase!=NY_DEAD)state->health=17;
             if(a->type==ACTOR_BIRD && a->data[7] && !state->phase && !state->used)state->phase=NY_DORMANT;
             if(ny_pawn(a->type) && a->data[15]==NY_FACTORY && !state->phase && !state->health && !state->used){

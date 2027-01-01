@@ -75,9 +75,7 @@ static int needs_touch(unsigned type) {
            type!=ACTOR_DISPATCHER && type!=ACTOR_SPECIAL_EVENT &&
            (type<ACTOR_EARTHQUAKE || type>ACTOR_SPAWNPOINT);
 }
-int campaign_open(void *context,const int32_t point[3],const int32_t extent[3]) {
-    Campaign *c=context;
-    if(!movers_open(&c->movers,point,extent))return 0;
+static int actors_clear(Campaign *c,const int32_t point[3],const int32_t extent[3]) {
     for (unsigned slot=0;slot<c->blocker_count;slot++) {
         unsigned i=c->blockers[slot];
         const ActorDef *a=&c->map->actors[i];
@@ -89,6 +87,10 @@ int campaign_open(void *context,const int32_t point[3],const int32_t extent[3]) 
         if(abs(point[1]-(position?position[1]:a->position[1]))<a->height+extent[1] && dx*dx+dz*dz<r*r)return 0;
     }
     return 1;
+}
+int campaign_open(void *context,const int32_t point[3],const int32_t extent[3]){
+    Campaign *c=context;
+    return movers_open(&c->movers,point,extent) && actors_clear(c,point,extent);
 }
 unsigned campaign_zone(const Scene *scene,const int32_t point[3]) {
     if (!scene->plane_zones || !scene->plane_count) return 0;
@@ -156,6 +158,13 @@ void nyleve_prepare(MapFile *map){
     /* Slots are resolved at bake time. Validate the map before assigning
      * orders. Spare actor data words hold immutable script operands. */
     if(map->actor_count!=946 || map->actors[763].export_index!=4484)return;
+    /* Legacy actor packs omitted PlayerBumpEvent on CaveLift and WaLift.
+     * Both send their own tag in NyLeve.unr. */
+    for(unsigned i=0;i<map->actor_count;i++){
+        ActorDef *a=(ActorDef *)map->actors+i;
+        if(a->type==ACTOR_MOVER && (a->export_index==4097 || a->export_index==4524))
+            a->data[12]=a->tag;
+    }
     static const uint16_t containers[][8]={
 #include "../prebuilt/nyleve_loot.h"
     };
@@ -199,6 +208,7 @@ void nyleve_prepare(MapFile *map){
         ActorDef *a=(ActorDef *)map->actors+i;
         if(ny_pawn(a->type) && a->data[15]==NY_FACTORY){
             const ActorDef *p=map->actors+a->data[10];
+            a->data[1]=a->radius;a->data[2]=a->height;
             a->radius=p->radius;a->height=p->height;
         }
     }
@@ -215,18 +225,24 @@ int campaign_init(Campaign *c,const MapFile *map,int translator_owned) {
             if(c->listener_count==NY_LISTENERS){movers_release(&c->movers);return 0;}
             c->listeners[c->listener_count++]=i;
         }
-        if(actor->type==ACTOR_SCHOOL || actor->type==ACTOR_SWARM)c->flock_count+=actor->data[7];
+        if(actor->type==ACTOR_SCHOOL || actor->type==ACTOR_SWARM){
+            if(actor->data[7]<1 || actor->data[7]>31 || actor->data[11]!=(int)c->flock_count){
+                movers_release(&c->movers);return 0;
+            }
+            c->flock_count+=actor->data[7];
+        }
         blockers+=player_blocker(actor) || actor->type==ACTOR_BLOCK_MONSTERS;
         ticking+=needs_tick(actor->type);
         if (!actor->type) c->role[i]=actor_role(campaign_string(c,actor->data[0]));
         else if(actor->type==ACTOR_LOOT_BODY)c->role[i]=ROLE_BODY;
         touching+=needs_touch(actor->type) || c->role[i]>=ROLE_FLARE;
     }
-    /* Store three ordered lists after the actor states in the same allocation. */
-    size_t bytes=(map->actor_count+c->flock_count)*sizeof(*c->states)+(blockers+ticking+touching)*sizeof(uint16_t);
+    /* Reserve a member route and a controller route per flock slot. */
+    size_t bytes=(map->actor_count+c->flock_count)*sizeof(*c->states)+2*c->flock_count*sizeof(FlockRoute)+(blockers+ticking+touching)*sizeof(uint16_t);
     c->states=calloc(1,bytes);
     if (!c->states) { movers_release(&c->movers);return 0; }
-    c->blockers=(uint16_t *)(c->states+map->actor_count+c->flock_count);
+    c->flock=(FlockRoute *)(c->states+map->actor_count+c->flock_count);
+    c->blockers=(uint16_t *)(c->flock+2*c->flock_count);
     c->monster_blockers=blockers;
     c->tick_actors=c->blockers+blockers;
     c->touch_actors=c->tick_actors+ticking;
@@ -247,7 +263,8 @@ int campaign_init(Campaign *c,const MapFile *map,int translator_owned) {
         }
         if(a->type==ACTOR_SCHOOL || a->type==ACTOR_SWARM)s->health=0;
         if(a->type==ACTOR_BIRD || a->type==ACTOR_RABBIT){
-            s->yaw=(i*8731)&32767;s->health=a->type==ACTOR_BIRD?17:0;
+            s->yaw=a->type==ACTOR_RABBIT?a->data[11]:(int)((i*8731)&32767);
+            s->health=a->type==ACTOR_BIRD?17:0;
             if(a->type==ACTOR_BIRD && a->data[7])s->phase=NY_DORMANT;
         }
         if(!a->type && !strcmp(campaign_string(c,a->data[0]),"BubbleGenerator"))c->emitter=i+1;
@@ -280,16 +297,40 @@ void campaign_release(Campaign *c) { movers_release(&c->movers);free(c->states);
 const char *campaign_string(const Campaign *c,int offset) {
     return offset<0 || (unsigned)offset>=c->map->string_bytes ? "" : c->map->strings+offset;
 }
-static void queue(Campaign *c,unsigned event,unsigned delay,int untrigger,int other) {
-    if (!event) return;
-    if (c->pending_count>=128) { c->unhandled_events++;return; }
+static int queue(Campaign *c,unsigned event,unsigned delay,int untrigger,int other) {
+    if (!event) return 0;
+    if (c->pending_count>=128) { c->unhandled_events++;return 0; }
     c->pending[c->pending_count++]=(PendingEvent){event,c->ticks+delay,untrigger,other};
+    return 1;
 }
 void campaign_event(Campaign *c,unsigned event,int untrigger) { queue(c,event,0,untrigger,-1); }
 static CampaignDebris *new_debris(Campaign *c,unsigned owner) {
     for(unsigned i=0;i<32;i++)if(!c->debris[i].life){c->debris[i]=(CampaignDebris){.owner=owner};return &c->debris[i];}
-    return NULL;
+    /* Retire cosmetic chips and settled shards before dropping gameplay
+     * objects. Never reuse live flares, moving actors or factory slots. */
+    CampaignDebris *old=NULL;
+    for(unsigned i=0;i<32;i++){
+        CampaignDebris *d=c->debris+i;
+        if(d->kind==WALL_CHIP){old=d;break;}
+        if((d->kind==CONTAINER_FRAGMENT || d->kind==2 || d->kind==3) &&
+           d->bounces>=4 && (!old || d->life<old->life))old=d;
+    }
+    if(old)*old=(CampaignDebris){.owner=owner};
+    return old;
 }
+/* Gameplay motion and lit flares may displace a flying shard as a
+ * last resort. Cosmetic spawns never have this privilege. */
+static CampaignDebris *motion_slot(Campaign *c,unsigned owner){
+    CampaignDebris *d=new_debris(c,owner);
+    if(d)return d;
+    for(unsigned i=0;i<32;i++){
+        CampaignDebris *part=c->debris+i;
+        if(part->kind==CONTAINER_FRAGMENT && (!d || part->life<d->life))d=part;
+    }
+    if(d)*d=(CampaignDebris){.owner=owner};
+    return d;
+}
+#include "impacts.h"
 static void glass_debris(Campaign *c,unsigned owner) {
     const ActorDef *a=&c->map->actors[owner];
     for(int n=0;n<a->data[5] && n<30;n++) {
@@ -306,10 +347,17 @@ static void glass_debris(Campaign *c,unsigned owner) {
 }
 static int factory_spawn(Campaign *c,unsigned owner,const SceneCamera *camera) {
     const ActorDef *a=&c->map->actors[owner];ActorState *state=&c->states[owner];
-    unsigned active=0;for(unsigned i=0;i<32;i++)active+=c->debris[i].life && c->debris[i].owner==owner;
+    unsigned active=0;for(unsigned i=0;i<32;i++)active+=c->debris[i].life && c->debris[i].kind==1 && c->debris[i].owner==owner;
     if(active>=(unsigned)a->data[1] || !state->health)return 0;
-    for(unsigned i=0;i<c->map->actor_count;i++) {
-        const ActorDef *spot=&c->map->actors[i];if(spot->type!=ACTOR_SPAWNPOINT || spot->tag!=a->tag)continue;
+    unsigned spots[16],count=0;
+    for(unsigned i=0;i<c->map->actor_count && count<16;i++){
+        const ActorDef *spot=c->map->actors+i;
+        if(spot->type==ACTOR_SPAWNPOINT && spot->tag==a->tag && c->states[i].enabled)spots[count++]=i;
+    }
+    unsigned first=count>1?random_value(c)%count:0;
+    for(unsigned j=0;j<count;j++){
+        unsigned i=spots[(first+j)%count];
+        const ActorDef *spot=c->map->actors+i;
         int32_t at[3];for(int j=0;j<3;j++)at[j]=spot->position[j];
         if(a->data[4]) {
             int32_t f[3],r[3],u[3];scene_axes(camera,f,r,u);int64_t facing=0;
@@ -320,7 +368,10 @@ static int factory_spawn(Campaign *c,unsigned owner,const SceneCamera *camera) {
         CampaignDebris *d=new_debris(c,owner);if(!d)return 0;
         *d=(CampaignDebris){.owner=owner,.life=1200,.kind=1,.size=256,.yaw=spot->data[0]};
         for(int j=0;j<3;j++)d->position[j]=at[j]*65536;
-        c->spawned_gibs++;if(state->health>0)state->health--;queue(c,spot->event,0,0,(int)owner);return 1;
+        c->spawned_gibs++;
+        if(!--state->health)state->phase=2;
+        queue(c,spot->event,0,0,(int)i);
+        return 1;
     }
     return 0;
 }
@@ -334,7 +385,7 @@ void campaign_toggle_item(Campaign *c,unsigned item) {
 }
 void campaign_throw_flare(Campaign *c,const Player *p,const SceneCamera *camera) {
     if (!c->items.amount[ITEM_FLARE] || camera->paused || p->health<=0) return;
-    CampaignDebris *d=new_debris(c,0);
+    CampaignDebris *d=motion_slot(c,0);
     if (!d) return;
     *d=(CampaignDebris){.life=600,.kind=5,.mesh=14,.size=256,.yaw=camera->yaw};
     int32_t f[3],r[3],u[3];scene_axes(camera,f,r,u);
@@ -346,7 +397,9 @@ void campaign_throw_flare(Campaign *c,const Player *p,const SceneCamera *camera)
     c->items.amount[ITEM_FLARE]--;
     position_cue(c,CUE_FLARE,0,camera->position);
 }
-static void debris_tick(Campaign *c,Player *p) {
+static void flare_blast(Campaign *c,Player *p,const int32_t at[3]);
+static void debris_tick(Campaign *c,Player *p,const SceneCamera *view) {
+    int splash=0,clatter=0;
     for(unsigned i=0;i<32;i++) {
         CampaignDebris *d=&c->debris[i];if(!d->life)continue;
         if(d->kind==ACTOR_MOTION)continue;
@@ -354,30 +407,38 @@ static void debris_tick(Campaign *c,Player *p) {
         if (d->kind==5 && !d->life) {
             int32_t at[3];for (int j=0;j<3;j++) at[j]=d->position[j]/65536;
             position_cue(c,CUE_FLARE_END,0,at);
-            int32_t player[3];int64_t distance=0;
-            for(int j=0;j<3;j++){player[j]=p->position[j]/65536;int64_t delta=player[j]-at[j];distance+=delta*delta;}
-            int radius=(int)((int64_t)p->scale*50/65536);SceneHit wall;
-            if(radius && distance<(int64_t)radius*radius && !scene_trace(&c->map->scene,at,player,&wall))
-                campaign_damage(c,p,50-(int)(50*sqrt((double)distance)/radius));
+            flare_blast(c,p,at);
             at[1]+=(int)((int64_t)p->scale*9/65536);
             spawn_fx(c,ACTOR_EXPLOSION,42,256,at);
+            continue;
         }
-        if(d->bounces>=4 || d->kind==4)continue;
-        int gravity=950;
-        if((d->kind==3 || d->kind==CONTAINER_FRAGMENT) && c->water_zones){
-            int32_t point[3];
-            for(int j=0;j<3;j++)point[j]=d->position[j]/65536;
-            unsigned zone=campaign_zone(&c->map->scene,point);
-            if(zone<64 && ((c->water_zones>>zone)&1)){
-                gravity=d->kind==3?95:-100;
-                for(int j=0;j<3;j++)d->velocity[j]=d->velocity[j]*15/16;
+        if(!d->life || d->kind==4)continue;
+        int shard=d->kind==CONTAINER_FRAGMENT || d->kind==2 || d->kind==WALL_CHIP;
+        int32_t from[3],to[3];
+        for(int j=0;j<3;j++)from[j]=d->position[j]/65536;
+        if(d->bounces>=4){
+            /* Fragment.Dying checks visibility every 1.5 s. Stagger probes. */
+            if(shard && (c->ticks+i*7)%90==0){
+                int32_t f[3],r[3],u[3];scene_axes(view,f,r,u);
+                int64_t depth=0;
+                for(int k=0;k<3;k++)depth+=(int64_t)f[k]*(from[k]-view->position[k]);
+                SceneHit h;
+                if(depth<0 || scene_trace(&c->map->scene,view->position,from,&h))d->life=0;
             }
+            continue;
+        }
+        int gravity=950;
+        int wet=(shard || d->kind==3) && c->water_zones && wet_point(c,from);
+        if(wet){
+            int wood=d->kind==CONTAINER_FRAGMENT && d->owner<c->map->actor_count && c->map->actors[d->owner].data[12];
+            gravity=wood?-100:95;
+            for(int j=0;j<3;j++)d->velocity[j]=d->velocity[j]*15/16;
         }
         d->velocity[1]-=(int32_t)((int64_t)c->map->unit_scale_q16*gravity/3600);
-        int32_t from[3],to[3];for(int j=0;j<3;j++){from[j]=d->position[j]/65536;to[j]=(d->position[j]+d->velocity[j])/65536;}
+        for(int j=0;j<3;j++)to[j]=(d->position[j]+d->velocity[j])/65536;
         SceneHit hit;
         int collided=scene_trace(&c->map->scene,from,to,&hit);
-        if(d->kind==5 || d->kind==3 || d->kind==CONTAINER_FRAGMENT){
+        if(d->kind==5 || d->kind==3 || shard){
             unsigned mover;SceneHit moving_hit;
             if(movers_trace(&c->movers,from,to,&moving_hit,&mover) && (!collided || moving_hit.fraction<hit.fraction)){
                 hit=moving_hit;collided=1;
@@ -385,11 +446,19 @@ static void debris_tick(Campaign *c,Player *p) {
         }
         if(collided) {
             int64_t dot=0,speed=0;for(int j=0;j<3;j++){dot+=(int64_t)d->velocity[j]*hit.normal[j]/16384;speed+=(int64_t)d->velocity[j]*d->velocity[j];}
-            const ActorDef *owner=&c->map->actors[d->owner];
+            const ActorDef *owner=d->owner<c->map->actor_count?c->map->actors+d->owner:NULL;
             int64_t threshold=(int64_t)c->map->unit_scale_q16*350/60;
-            if(d->kind==1 && speed>threshold*threshold)position_cue(c,CUE_ACTOR,(unsigned)owner->data[7+random_value(c)%5],hit.position);
-            else if(d->kind==2 && !d->bounces)position_cue(c,CUE_ACTOR,(unsigned)owner->data[random_value(c)&1 ? 1 : 3],hit.position);
+            if(owner && d->kind==1 && speed>threshold*threshold)position_cue(c,CUE_ACTOR,(unsigned)owner->data[7+random_value(c)%5],hit.position);
+            else if(owner && d->kind==2 && !d->bounces)position_cue(c,CUE_ACTOR,(unsigned)owner->data[random_value(c)&1 ? 1 : 3],hit.position);
             else if(d->kind==3 && !d->bounces)position_cue(c,CUE_GIB,0,hit.position);
+            if(owner && d->kind==CONTAINER_FRAGMENT && !d->bounces && !clatter){
+                threshold=(int64_t)c->map->unit_scale_q16*100/60;
+                if(speed>threshold*threshold){
+                    unsigned sound=owner->data[12]?HIT_WOOD1:HIT_TINK1;
+                    position_cue(c,CUE_SURFACE,sound+(d->mesh&1),hit.position);
+                    clatter=1;
+                }
+            }
             d->bounces++;
             for(int j=0;j<3;j++) {
                 int push=(int)((int64_t)c->map->unit_scale_q16*(d->kind==1 ? 3 : 2)/65536)+1;
@@ -397,23 +466,41 @@ static void debris_tick(Campaign *c,Player *p) {
                 d->velocity[j]=(int32_t)(((int64_t)d->velocity[j]-2*dot*hit.normal[j]/16384)*(d->kind==1 ? 8 : d->kind==5 ? 6 : d->kind==3 ? 7 : 5)/10);
             }
             threshold=(int64_t)c->map->unit_scale_q16*120/60;
-            if(speed<threshold*threshold)d->bounces=4;
-        } else for(int j=0;j<3;j++)d->position[j]+=d->velocity[j];
-        if(d->kind==1)for(int j=0;j<3;j++)c->states[d->owner].position[j]=d->position[j]/65536;
-        if((d->kind==3 || d->kind==CONTAINER_FRAGMENT) && d->bounces<4){
-            d->yaw=(d->yaw+(int)(183+37*d->mesh))&32767;
-            d->pitch=(d->pitch+(int)(315+13*(d->kind==CONTAINER_FRAGMENT?d->mesh:d->owner)))&32767;
+            if(shard){
+                /* 50% restitution. Only settle on upward-facing surfaces. */
+                if(hit.normal[1]>11468 && (speed<threshold*threshold || d->kind==WALL_CHIP)){
+                    d->bounces=4;d->pitch=0;
+                }else if(d->bounces>=4)d->bounces=3;
+            }else if(speed<threshold*threshold)d->bounces=4;
+        } else {
+            for(int j=0;j<3;j++)d->position[j]+=d->velocity[j];
+            if(shard && !wet && c->water_zones && wet_point(c,to)){
+                for(int j=0;j<3;j++)d->velocity[j]/=5;
+                if(!splash){
+                    spawn_fx(c,FX_RING,24,128,to);
+                    position_cue(c,CUE_WATER_IN,0,to);
+                    splash=1;
+                }
+            }
         }
-        if(d->kind==2 || d->kind==5){d->yaw=(d->yaw+353)&32767;d->pitch=(d->pitch+179)&32767;}
+        if(d->kind==1)for(int j=0;j<3;j++)c->states[d->owner].position[j]=d->position[j]/65536;
+        if((d->kind==3 || shard) && d->bounces<4){
+            static const unsigned spin[]={256,192,144,108};
+            unsigned rate=shard?spin[d->bounces]:256;
+            if(wet)rate/=5;
+            d->yaw=(d->yaw+(183+37*d->mesh)*rate/256)&32767;
+            d->pitch=(d->pitch+(315+13*(shard?d->mesh:d->owner))*rate/256)&32767;
+        }
+        if(d->kind==5){d->yaw=(d->yaw+353)&32767;d->pitch=(d->pitch+179)&32767;}
     }
 }
 static void projectile_tick(Campaign *c,Player *p);
 static int campaign_trace(Campaign *c,const int32_t from[3],const int32_t to[3],SceneHit *hit,int *actor);
 #include "survival.h"
 enum DamageSource { PLAYER_ENERGY, PLAYER_BULLET, OTHER_DAMAGE };
-static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t at[3],const int32_t origin[3],enum DamageSource source);
+static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t at[3],const int32_t origin[3],enum DamageSource source,int momentum);
 static void damage_actor(Campaign *c,unsigned actor,unsigned damage,const int32_t at[3]){
-    damage_from(c,actor,damage,at,at,OTHER_DAMAGE);
+    damage_from(c,actor,damage,at,at,OTHER_DAMAGE,0);
 }
 void campaign_shot(Campaign *c,Combat *b,int damage) {
     campaign_noise(c,b->origin,1000);
@@ -434,7 +521,10 @@ void campaign_shot(Campaign *c,Combat *b,int damage) {
     SceneHit hit;int actor;
     if(!campaign_trace(c,b->origin,b->end,&hit,&actor))return;
     b->impact=hit;b->impact_life=18;memcpy(b->end,hit.position,sizeof(b->end));
-    if(actor>=0)damage_from(c,(unsigned)actor,(unsigned)damage,hit.position,b->origin,PLAYER_BULLET);
+    unsigned seed=c->ticks*2654435761u+b->shots*7919u;
+    bullet_impact(c,b,actor,seed);
+    if(actor>=0)damage_from(c,(unsigned)actor,(unsigned)damage,hit.position,b->origin,
+                            PLAYER_BULLET,impact_rand(&seed)%5?3000:15000);
 }
 static void receive_message(Campaign *c,const ActorDef *a) {
     if (!c->has_translator) return;
@@ -449,6 +539,7 @@ static void chair_slump(Campaign *c,unsigned actor) {
     campaign_sound(c,actor,(unsigned)c->map->actors[actor].data[0],0);
 }
 static int ny_signal(Campaign *c,unsigned i);
+#include "events.h"
 static void dispatch(Campaign *c,PendingEvent event,Player *p) {
     c->event_count++;
     for (unsigned i=0;i<c->map->actor_count;i++) {
@@ -461,13 +552,22 @@ static void dispatch(Campaign *c,PendingEvent event,Player *p) {
         if(a->type==ACTOR_CHAIR && !event.untrigger)chair_slump(c,i);
         else if (a->type==ACTOR_MOVER) movers_trigger(&c->movers,i,event.untrigger);
         else if (a->type==ACTOR_DISPATCHER && s->enabled && !event.untrigger) {
-            unsigned delay=0;
-            for (int j=0;j<8;j++) if (a->data[j]) { delay+=(unsigned)a->data[j+8];queue(c,(unsigned)a->data[j],delay,0,(int)i); }
+            if(!s->phase){
+                s->last_sound=event_instigator(c,event.other);
+                dispatcher_next(c,i,0);
+            }
         } else if (a->type==ACTOR_TRANSLATOR_EVENT && !event.untrigger) receive_message(c,a);
         else if (a->type==ACTOR_SPECIAL_EVENT && !event.untrigger) {
             if (*campaign_string(c,a->data[0])) { c->message=a->data[0];c->hint=0; }
-            if(a->data[2]==1 && event.other<0)campaign_damage(c,p,a->data[1]);
-            else if(a->data[2]==2)p->health=0;
+            int target=a->data[2]==2?event_instigator(c,event.other):event.other;
+            if(a->data[2]==1 && target==-1)campaign_damage(c,p,a->data[1]);
+            else if(a->data[2]==2 && target==-1)p->health=0;
+            else if((a->data[2]==1 || a->data[2]==2) && (unsigned)target<c->map->actor_count){
+                unsigned type=c->map->actors[target].type;
+                ActorState *victim=c->states+target;
+                if((ny_pawn(type) || type==ACTOR_SKAARJ) && victim->health>0)
+                    damage_actor(c,target,a->data[2]==2?victim->health:a->data[1],victim->position);
+            }
             else if((a->data[2]==3 || a->data[2]==4) && !a->data[5])campaign_sound(c,i,(unsigned)a->data[3],0);
             else if(a->data[2]==5)c->ambient_override[i]=(uint16_t)a->data[3];
             else if(a->data[2]==6)c->unhandled_events++;
@@ -483,8 +583,7 @@ static void dispatch(Campaign *c,PendingEvent event,Player *p) {
             if(event.untrigger){s->phase=0;if(!a->data[3])s->used=1;}
             else if(!s->used){s->phase=1;s->health=0;s->timer=c->ticks+(unsigned)a->data[0];}
         } else if(a->type==ACTOR_FACTORY && !event.untrigger) {
-            if(a->data[0]==1 && !s->phase){s->phase=1;s->health=a->data[2];s->timer=c->ticks;queue(c,a->event,0,0,event.other);}
-            else if(!a->data[0])c->unhandled_events++;
+            factory_start(c,i);
         } else if(a->type==ACTOR_SPAWNPOINT) {
             /* Navigation points receive no trigger behavior. */
         } else if(a->type==ACTOR_TRIGGER_LIGHT && !event.untrigger) {
@@ -498,16 +597,15 @@ static void dispatch(Campaign *c,PendingEvent event,Player *p) {
         } else if(a->type==ACTOR_TRIGGER && !event.untrigger) {
             if(a->data[3])s->enabled=a->data[3]==1 ? !s->enabled : a->data[3]==2;
         } else if(a->type==ACTOR_TELEPORTER && !event.untrigger)s->enabled=!s->enabled;
-        else if(!a->type || a->type>=ACTOR_SKAARJ || a->type==ACTOR_FACTORY || a->type==ACTOR_SMOKE)c->unhandled_events++;
+        else if(!event.untrigger && (!a->type || a->type>=ACTOR_SKAARJ))c->unhandled_events++;
 
     }
 }
-static int touch(const Campaign *c,const ActorDef *a,const Player *p) {
+static int player_overlap(const ActorDef *a,const Player *p,int r,int h) {
     int32_t x=p->position[0]/65536-a->position[0],z=p->position[2]/65536-a->position[2];
     int32_t y=p->position[1]/65536-a->position[1];
-    int32_t radius=a->radius+(int)((int64_t)p->scale*17/65536);
-    int32_t height=a->height+(int)((int64_t)p->scale*39/65536);
-    (void)c;
+    int32_t radius=r+(int)((int64_t)p->scale*17/65536);
+    int32_t height=h+(int)((int64_t)p->scale*39/65536);
     return abs(y)<height && (int64_t)x*x+(int64_t)z*z<(int64_t)radius*radius;
 }
 static int pickup(Campaign *c,const ActorDef *a,Player *p,Combat *b) {
@@ -582,7 +680,10 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
     }
     water_tick(c,p,camera);
     if(p->landing_speed){
-        if(!p->swimming)campaign_landing(c,p,p->landing_speed);
+        if(!p->swimming){
+            rabbit_landing(c,p);
+            campaign_landing(c,p,p->landing_speed);
+        }
         p->landing_speed=0;
     }
     c->dead=p->health<=0;
@@ -591,7 +692,11 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
         unsigned i=c->tick_actors[slot];
         const ActorDef *a=&c->map->actors[i];ActorState *s=&c->states[i];
         if(a->type==ACTOR_SCHOOL || a->type==ACTOR_SWARM){ny_school(c,i,p);continue;}
-        if(ny_pawn(a->type)){ny_think(c,i,p,camera);continue;}
+        if(ny_pawn(a->type)){
+            if(a->data[15]==NY_FACTORY && s->phase==NY_DORMANT && a->data[1]>0 &&
+               player_overlap(a,p,a->data[1],a->data[2]))ny_signal(c,i);
+            ny_think(c,i,p,camera);continue;
+        }
         if(a->type==ACTOR_BIRD || a->type==ACTOR_RABBIT || a->type==ACTOR_FLYING_BODY){
             ny_living(c,i,p);continue;
         }
@@ -639,7 +744,7 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
                 } else {
                     int step=a->data[5]/60;if(step>distance)step=distance;
                     int32_t extent[3]={a->radius,a->height,a->radius},candidate[3]={s->position[0]+dx*step/distance,s->position[1],s->position[2]+dz*step/distance};
-                    int open=scene_box_open(&c->map->scene,candidate,extent) && movers_open(&c->movers,candidate,extent);
+                    int open=scene_box_open(&c->map->scene,candidate,extent) && movers_clear(&c->movers,candidate,extent);
                     for(unsigned blocker=0;open && blocker<c->map->actor_count;blocker++) {
                         const ActorDef *wall=&c->map->actors[blocker];
                         if(wall->type!=ACTOR_BLOCK_MONSTERS || !c->states[blocker].enabled)continue;
@@ -704,7 +809,7 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
                     if(squared<(double)reach*reach && !scene_trace(&c->map->scene,origin,victim->position,&cover)){
                         double distance=fmax(0,sqrt(squared)-other->radius);
                         unsigned dealt=(unsigned)(damage*(1-distance/radius));
-                        if(dealt)damage_from(c,next,dealt,victim->position,origin,OTHER_DAMAGE);
+                        if(dealt)damage_from(c,next,dealt,victim->position,origin,OTHER_DAMAGE,dealt*300);
                     }
                 }
                 if(other->type!=ACTOR_EXPLOSION)continue;
@@ -716,10 +821,12 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
             for(unsigned k=0;k<32;k++)if(!c->effects[k].life){c->effects[k]=(CampaignEffect){.life=90,.size=(unsigned)(a->data[1]+(a->data[2] ? random_value(c)%(unsigned)a->data[2] : 0)),.kind=(c->ticks+i)&1?ACTOR_SMOKE:FX_SMOKE_ALT};for(int j=0;j<3;j++)c->effects[k].position[j]=a->position[j];break;}
             if(a->data[3] && ++s->health>a->data[3]){s->used=1;s->phase=0;}
             s->timer=c->ticks+(unsigned)a->data[0]+(a->data[0] ? random_value(c)%(unsigned)a->data[0] : 1);
-        } else if(a->type==ACTOR_FACTORY && s->phase && c->ticks>=s->timer) {
-            factory_spawn(c,i,camera);unsigned delay=(unsigned)a->data[3];
-            if(a->data[6]==1)delay=delay ? random_value(c)%(delay*2) : 1;
-            s->timer=c->ticks+(delay?delay:1);
+        } else if(a->type==ACTOR_FACTORY){
+            if(!s->phase && a->radius && player_overlap(a,p,a->radius,a->height))factory_start(c,i);
+            if(s->phase==1 && c->ticks>=s->timer){
+                factory_spawn(c,i,camera);
+                if(s->phase==1)s->timer=c->ticks+factory_interval(c,a);
+            }
         } else if(a->type==ACTOR_DYNAMIC_SOUND && c->ticks>=s->timer) {
             unsigned n=0;while(n<6 && a->data[n])n++;
             if(n && random_value(c)%65536<=(unsigned)a->data[8]) {
@@ -738,12 +845,16 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
         CampaignDebris *d=c->debris+j;
         if(d->kind==ACTOR_MOTION && d->life && --d->life)motion_step(c,d);
     }
-    debris_tick(c,p);
+    debris_tick(c,p,camera);
     if(b->owned&1){if(!c->recharge)c->recharge=66;if(--c->recharge==0){if(b->ammo[0]<dispersion_max_ammo(b))b->ammo[0]++;c->recharge=b->ammo[0]<10?66:(b->ammo[0]*66+9)/10;}}
     player_camera(p,camera);
     for (unsigned i=0;i<c->map->mover_count;i++) {
         MoverState *s=&c->movers.states[i];
         const ActorDef *a=&c->map->actors[c->map->movers[i].actor];
+        if(s->events&16){
+            queue(c,a->data[11],0,0,(int)c->map->movers[i].actor);
+            queue(c,a->data[12],0,0,(int)c->map->movers[i].actor);
+        }
         if (s->events&1){queue(c,a->event,0,0,(int)c->map->movers[i].actor);campaign_sound(c,c->map->movers[i].actor,(unsigned)a->data[7],0);}
         if (s->events&2){queue(c,a->event,0,1,(int)c->map->movers[i].actor);campaign_sound(c,c->map->movers[i].actor,(unsigned)a->data[8],0);}
         if(s->events&4){campaign_sound(c,c->map->movers[i].actor,(unsigned)a->data[6],0);c->states[c->map->movers[i].actor].phase=1;}
@@ -756,6 +867,7 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
         for (unsigned i=0;i<c->pending_count;i++) if (c->pending[i].due<=c->ticks && (found<0 || c->pending[i].due<c->pending[found].due)) found=(int)i;
         if (found<0) break;
         PendingEvent event=c->pending[found];memmove(c->pending+found,c->pending+found+1,(--c->pending_count-(unsigned)found)*sizeof(*c->pending));dispatch(c,event,p);
+        dispatcher_continue(c,event);
     }
     c->dead=p->health<=0;if(c->dead)return;
     for (unsigned slot=0;slot<c->touch_actor_count;slot++) {
@@ -766,9 +878,9 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
                 collect_loot(c,a,s,p,b);
             continue;
         }
-        int inside=touch(c,a,p),entered=inside && !s->touched,left=!inside && s->touched;
+        if(a->type==ACTOR_TRIGGER){trigger_contacts(c,i,player_overlap(a,p,a->radius,a->height));continue;}
+        int inside=player_overlap(a,p,a->radius,a->height),entered=inside && !s->touched;
         s->touched=(unsigned)inside;
-        if (left && a->type==ACTOR_TRIGGER) campaign_event(c,a->event,1);
         if (!s->enabled || s->used) continue;
         if (c->role[i]>=ROLE_FLARE && inside) {
             unsigned item=c->role[i]-ROLE_FLARE+ITEM_FLARE;
@@ -793,13 +905,7 @@ void campaign_tick(Campaign *c,Player *p,Combat *b,SceneCamera *camera) {
             }
         } else if(a->type==ACTOR_CHAIR && entered)chair_slump(c,i);
         else if (a->type==ACTOR_TRANSLATOR_EVENT && entered && !a->data[4]) receive_message(c,a);
-        else if (a->type==ACTOR_TRIGGER && a->data[0]!=4 && inside) {
-            if ((entered || (a->data[1]>0 && c->ticks>=s->timer)) && c->ticks>=s->timer) {
-                campaign_event(c,a->event,0);
-                s->timer=c->ticks+(unsigned)(a->data[1]>a->data[2] ? a->data[1] : a->data[2]);
-                if (a->flags&1) s->used=1;
-            }
-        } else if (a->type==ACTOR_TELEPORTER && entered && *campaign_string(c,a->data[0])) {
+        else if (a->type==ACTOR_TELEPORTER && entered && *campaign_string(c,a->data[0])) {
             const char *url=campaign_string(c,a->data[0]);
             strncpy(c->travel_url,url,sizeof(c->travel_url)-1);s->used=1;
         }
@@ -858,7 +964,7 @@ static int campaign_trace(Campaign *c,const int32_t from[3],const int32_t to[3],
     }
     return best<=65536;
 }
-static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t at[3],const int32_t origin[3],enum DamageSource source) {
+static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t at[3],const int32_t origin[3],enum DamageSource source,int momentum) {
     int bullet=source==PLAYER_BULLET;
     if(!damage)return;
     if(actor>=c->map->actor_count) {
@@ -881,18 +987,38 @@ static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t
             if(s->health<=0 && a->event)campaign_event(c,a->event,0);
         }else if(damage>4){
             s->used=1;
+            int range=500*c->map->unit_scale_q16/65536;
+            int height=120*c->map->unit_scale_q16/65536;
             for(unsigned n=0;n<c->tick_actor_count;n++){
                 unsigned j=c->tick_actors[n];
                 ActorState *b=c->states+j;
                 int32_t v[3];
                 if(c->map->actors[j].type==ACTOR_RABBIT && !b->used && b->enabled &&
-                   s->position[1]-b->position[1]<103 && ny_delta(s->position,b->position,v)<428*428){
+                   s->position[1]-b->position[1]<height && ny_delta(s->position,b->position,v)<range*range){
                     b->touched=1;
-                    wild_flee(c,b,origin?origin:s->position);
+                    if(b->phase!=NY_FLEE)wild_flee(c,b,origin?origin:s->position);
                 }
             }
-            position_cue(c,CUE_GIB,0,at);
-        }else return;
+            /* actor_092 is the original GibP6 already in the bank. */
+            position_cue(c,CUE_ACTOR,93,s->position);
+            CampaignDebris *chunk=new_debris(c,actor);
+            if(chunk){
+                *chunk=(CampaignDebris){.kind=3,.mesh=12,.texture=4,.size=166,.life=720,.owner=actor};
+                int32_t v[3]={0};
+                int dist=origin?(int)sqrt((double)ny_delta(origin,s->position,v)):0;
+                int speed=momentum/20;
+                if(speed>750)speed=750;
+                for(int k=0;k<3;k++){
+                    chunk->position[k]=s->position[k]*65536;
+                    int vel=(k==1?120:0)+(dist?v[k]*speed/dist:0);
+                    chunk->velocity[k]=(int32_t)((int64_t)vel*c->map->unit_scale_q16/60);
+                }
+                c->spawned_gibs++;
+            }
+        }else{
+            position_cue(c,CUE_NY,RABBIT_CALL,s->position);
+            return;
+        }
         CampaignDebris *blood=new_debris(c,actor);
         if(blood){
             *blood=(CampaignDebris){.kind=4,.mesh=13,.texture=5,.life=12,.size=48,.owner=actor};
@@ -903,17 +1029,20 @@ static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t
     if((a->type==ACTOR_BREAKABLE || a->type==ACTOR_LOOT_BODY) && (s->used || s->phase==LOOT_RELEASED))return;
     if(a->type==ACTOR_STEEL || a->type==ACTOR_BREAKABLE){
         int barrel=a->type==ACTOR_STEEL?a->radius<16:a->data[12]==10;
-        if(pushable(a) && (a->type==ACTOR_STEEL || s->health-(int)damage>=-a->data[12]))
-            kick_actor(c,actor,origin,(int)fmin(240,damage*(barrel?3:5)),barrel?10:16);
+        if(momentum && pushable(a) && (a->type==ACTOR_STEEL || s->health-(int)damage>=-a->data[12]))
+            kick_actor(c,actor,origin,(int)fmin(480,momentum*(barrel?0.010:0.016)),barrel?10:16);
         if(a->type==ACTOR_STEEL)return;
         // Negative accumulated damage keeps pre-R97 saved props intact.
         s->health-=(int)damage;
-        if(s->health < -a->data[12])release_loot(c,actor,1);
+        if(s->health < -a->data[12])release_loot(c,actor,1,momentum);
         return;
     }
     if(a->type==ACTOR_MOVER){if(a->data[4] && damage>=(unsigned)a->data[5])movers_trigger(&c->movers,actor,0);}
     else if(a->type==ACTOR_CHAIR && !s->phase)chair_slump(c,actor);
     else if(c->role[actor]==ROLE_BODY || a->type==ACTOR_CHAIR || ny_pawn(a->type) || a->type==ACTOR_SKAARJ) {
+        /* CreatureCarcass.Dying ignores hits for the first 0.2 s. */
+        if((ny_pawn(a->type) || a->type==ACTOR_SKAARJ) && s->health<=0 &&
+           s->phase==NY_DEAD && c->ticks-s->timer<12)return;
         CampaignDebris *blood=new_debris(c,actor);
         if (blood) {
             *blood=(CampaignDebris){.kind=4,.mesh=13,.texture=5,.life=12,.size=64,.owner=actor};
@@ -922,10 +1051,17 @@ static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t
         if ((a->type==ACTOR_SKAARJ || ny_pawn(a->type)) && s->health>0) {
             s->health-=(int)(source==OTHER_DAMAGE?damage:damage*(11-pawn_skill(c,a))/10);
             if(ny_pawn(a->type)){
-                ny_voice(c,a->type,s->health>0?1:2,at);
+                if(a->type==ACTOR_BRUTE && (s->health>0?random_value(c)%2:damage>=40))
+                    position_cue(c,CUE_NY,s->health>0?BR_PAIN2:BR_DIE2,at);
+                else if(a->type==ACTOR_TENTACLE && s->health>0 && random_value(c)%2)
+                    position_cue(c,CUE_NY,TN_PAIN,at);
+                else ny_voice(c,a->type,s->health>0?1:2,at);
                 if(a->type==ACTOR_NALI)ny_frighten(c,actor,-2);
                 if(s->health>0 && a->type!=ACTOR_NALI){
                     ny_alert(c,actor);
+                    if(a->type==ACTOR_TENTACLE && s->phase!=NY_UNCURL){
+                        s->phase=NY_TENT_HIT;s->timer=c->ticks;s->touched=c->ticks+12;
+                    }
                     if(a->type==ACTOR_MANTA && s->phase==NY_MOVE && a->data[0]>0){
                         EnemyMemory *m=ny_memory(c,actor);
                         int32_t v[3];
@@ -947,11 +1083,49 @@ static void damage_from(Campaign *c,unsigned actor,unsigned damage,const int32_t
                     }
                 }
             }
-            if(s->health<=0)corpse_hit(c,actor,damage,at,origin,bullet,1);
-        }else corpse_hit(c,actor,damage,at,origin,bullet,0);
+            if(s->health<=0)corpse_hit(c,actor,damage,at,origin,bullet,1,momentum);
+        }else corpse_hit(c,actor,damage,at,origin,bullet,0,momentum);
     }
     else if(a->type==ACTOR_TRIGGER){if(damage>=(unsigned)a->data[4] && c->ticks>=s->timer){campaign_event(c,a->event,0);s->timer=c->ticks+(unsigned)a->data[2];if(a->flags&1)s->used=1;}}
     else if(a->type==ACTOR_GLASS || a->type==ACTOR_EXPLOSION){s->used=1;s->phase=1;s->timer=c->ticks+(unsigned)a->data[2];if(a->type==ACTOR_GLASS)campaign_event(c,a->event,0);}
+}
+/* Actor.HurtRadius measures from the collision cylinder and requires
+ * line of sight. Check moving doors as well as solid world geometry. */
+static void weapon_blast(Campaign *c,Player *p,const int32_t at[3],int range,int power,int momentum){
+    int scale=c->map->unit_scale_q16,radius=range*scale/65536;
+    if(radius<=0)return;
+    int32_t target[3],v[3];int dist;
+    for(int k=0;k<3;k++)target[k]=p->position[k]/65536;
+    int self=ny_splash(c,at,target,17*scale/65536,radius,power,v,&dist);
+    if(momentum)self/=c->skill==0?4:c->skill==1?2:1;
+    if(self)campaign_damage(c,p,self);
+    for(unsigned i=0;i<c->map->actor_count;i++){
+        const ActorDef *a=c->map->actors+i;
+        const ActorState *s=c->states+i;
+        if(!s->enabled || s->used || s->phase==LOOT_RELEASED || (a->flags&ACTOR_HIDDEN))continue;
+        if(!(pushable(a) || a->type==ACTOR_BREAKABLE || c->role[i]==ROLE_BODY ||
+             ny_pawn(a->type) || a->type==ACTOR_SKAARJ || a->type==ACTOR_RABBIT ||
+             a->type==ACTOR_BIRD || (a->type==ACTOR_GLASS && !a->data[4]) ||
+             (a->type==ACTOR_EXPLOSION && !a->data[4])))continue;
+        int damage=ny_splash(c,at,s->position,a->radius,radius,power,v,&dist);
+        if(!damage)continue;
+        int32_t point[3];
+        for(int k=0;k<3;k++)
+            point[k]=s->position[k]-(dist?v[k]*(a->height+a->radius)/(2*dist):0);
+        damage_from(c,i,damage,point,at,PLAYER_ENERGY,momentum*damage/power);
+    }
+    for(unsigned j=0;j<32;j++){
+        CampaignDebris *d=c->debris+j;
+        if(!d->life || (d->kind!=5 && d->kind!=CONTAINER_FRAGMENT))continue;
+        for(int k=0;k<3;k++)target[k]=d->position[k]/65536;
+        if(ny_splash(c,at,target,0,radius,power,v,&dist)){
+            if(d->kind==5)d->life=1;
+            else if(d->bounces>=4)d->life=0;
+        }
+    }
+}
+static void flare_blast(Campaign *c,Player *p,const int32_t at[3]){
+    weapon_blast(c,p,at,50,50,0);
 }
 static void projectile_tick(Campaign *c,Player *p) {
     for(unsigned i=0;i<12;i++) {
@@ -965,18 +1139,15 @@ static void projectile_tick(Campaign *c,Player *p) {
             light->born=c->ticks;light->active=1;light->stage=(bolt->charged>>1)&7;
             for(int j=0;j<3;j++)light->position[j]=hit.position[j]+hit.normal[j]*8/16384;
             bolt->life=0;c->impact_sound++;position_cue(c,CUE_IMPACT,0,hit.position);
-            if(actor>=0)damage_from(c,(unsigned)actor,bolt->damage,hit.position,from,PLAYER_ENERGY);
+            /* ShootLoad always uses the base DispersionAmmo projectile. */
+            int momentum=(bolt->charged&1)?6000*bolt->damage/15:6000;
+            if(actor>=0)damage_from(c,(unsigned)actor,bolt->damage,hit.position,from,PLAYER_ENERGY,momentum);
             for(unsigned k=0;k<32;k++)if(!c->effects[k].life){unsigned scale=(unsigned)((bolt->damage/12.0+.8)*256);if(scale>640)scale=640;c->effects[k]=(CampaignEffect){.life=24,.size=scale,.kind=ACTOR_DISPERSION|(((bolt->charged>>1)&7)<<8)};for(int j=0;j<3;j++)c->effects[k].position[j]=hit.position[j]+hit.normal[j]*2/16384;break;}
             if(bolt->charged&1) {
                 campaign_noise(c,from,1000);
-                int radius=(int)((int64_t)p->scale*150/65536);int64_t d=0;
-                for(int j=0;j<3;j++){int64_t delta=p->position[j]/65536-hit.position[j];d+=delta*delta;}
-                int32_t target[3];for(int j=0;j<3;j++)target[j]=p->position[j]/65536;SceneHit cover;
-                if(d<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,target,&cover))campaign_damage(c,p,(int)(bolt->damage*(1-sqrt((double)d)/radius))/(c->skill==0?4:c->skill==1?2:1));
-                for(unsigned a=0;a<c->map->actor_count;a++)if((((c->map->actors[a].type==ACTOR_BREAKABLE || c->map->actors[a].type==ACTOR_STEEL || c->role[a]==ROLE_BODY) && (int)a!=actor) || c->map->actors[a].type==ACTOR_SKAARJ || ((int)a!=actor && (c->map->actors[a].type==ACTOR_BIRD || c->map->actors[a].type==ACTOR_RABBIT)) || ny_pawn(c->map->actors[a].type)) && c->states[a].enabled && !c->states[a].used) {
-                    int64_t distance=0;for(int j=0;j<3;j++){int64_t delta=c->states[a].position[j]-hit.position[j];distance+=delta*delta;}
-                    if(distance<(int64_t)radius*radius && !scene_trace(&c->map->scene,from,c->states[a].position,&cover))damage_from(c,a,(unsigned)(bolt->damage*(1-sqrt((double)distance)/radius)),c->states[a].position,from,PLAYER_ENERGY);
-                }
+                int32_t at[3];
+                for(int j=0;j<3;j++)at[j]=hit.position[j]+hit.normal[j]*2/16384;
+                weapon_blast(c,p,at,150,bolt->damage,momentum);
             }
         } else {
             for(int j=0;j<3;j++)bolt->position[j]+=bolt->velocity[j];

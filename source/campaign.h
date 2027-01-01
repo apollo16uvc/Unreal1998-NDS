@@ -5,9 +5,13 @@
 #include "combat.h"
 #include "item_amounts.h"
 #include "movers.h"
-enum { CUE_IMPACT, CUE_PAIN, CUE_DEATH, CUE_GIB, CUE_WATER_IN, CUE_WATER_OUT, CUE_FLARE, CUE_FLARE_END, CUE_ALERT, CUE_ACTOR, CUE_NY };
+enum { CUE_IMPACT, CUE_PAIN, CUE_DEATH, CUE_GIB, CUE_WATER_IN, CUE_WATER_OUT, CUE_FLARE, CUE_FLARE_END, CUE_ALERT, CUE_ACTOR, CUE_NY, CUE_SURFACE };
+/* Extra NyLeve one-shots follow the legacy four-voice groups and impacts. */
+enum { BR_IGNITE=18, BR_BLAST, BR_WALK1, BR_WALK2, BR_PAIN2, BR_DIE2, BR_NEAR,
+       TN_CURL, TN_WHIP, TN_HIT, TN_PAIN, RABBIT_CALL };
+enum { HIT_STONE1, HIT_STONE2, HIT_RICOCHET, HIT_WOOD1, HIT_WOOD2, HIT_TINK1, HIT_TINK2, PUSH_START, PUSH_END };
 enum { ACTOR_BREAKABLE=33, ACTOR_RESERVE_AMMO, ACTOR_LOOT_BODY, ACTOR_STEEL, ACTOR_SEAWEED };
-enum { CONTAINER_FRAGMENT=7, ACTOR_MOTION=8 };
+enum { CONTAINER_FRAGMENT=7, ACTOR_MOTION=8, WALL_CHIP=9 };
 #define WOOD_VARIANTS 9
 static inline int pushable(const ActorDef *a){
     return a->type==ACTOR_STEEL || (a->type==ACTOR_BREAKABLE && a->data[12]>0);
@@ -21,7 +25,9 @@ enum { NY_IDLE, NY_MOVE, NY_DEAD, NY_ATTACK, NY_WINDUP,
        NY_DORMANT, NY_SPAWNING, NY_DODGE, NY_DROP, NY_HUNT, NY_LEFT, NY_GUT, NY_GUT_SECOND, NY_PUNCH,
        NY_ADVANCE, NY_RUSH, NY_STRAFE_LEFT, NY_STRAFE_RIGHT, NY_STEP_LEFT, NY_STEP_RIGHT, NY_STING_RUN, NY_WHIP_RUN, NY_WATCH, NY_CRINGE, NY_FLEE, NY_FADE,
        NY_GUT_END, NY_PUNCH_END, NY_REBOUND, NY_WHIP_REBOUND,
-       NY_WALK_FIRE, NY_WALK_LEFT, NY_WALK_END };
+       NY_WALK_FIRE, NY_WALK_LEFT, NY_WALK_END, NY_READY,
+       NY_UNCURL, NY_CURL, NY_TENT_HIT, NY_SWIM,
+       RB_EAT, RB_CALL, RB_LOOK, RB_LAND, RB_RUN, RB_ALERT_CALL, RB_ALERT_LOOK };
 static inline int ny_tactical_phase(int phase){return phase>=NY_ADVANCE && phase<=NY_STEP_RIGHT;}
 #define NY_ROCKET (1u<<30)
 #define NY_STING (1u<<29)
@@ -35,7 +41,7 @@ static const SkClip sk_clips[]={
 #include "../prebuilt/skaarj103.h"
 };
 enum { ROLE_NONE, ROLE_BODY, ROLE_FLARE };
-enum { FX_BLAST_ALT=100, FX_BLAST_CHILD, FX_BLACK_SMOKE, FX_SMOKE_ALT, FX_RING, FX_BUBBLE };
+enum { FX_BLAST_ALT=100, FX_BLAST_CHILD, FX_BLACK_SMOKE, FX_SMOKE_ALT, FX_RING, FX_BUBBLE, FX_PUFF, FX_STING_SPARK };
 typedef struct { unsigned kind, sample; int32_t point[3]; } PositionCue;
 typedef struct { unsigned touched,used,enabled,timer;int last_sound,phase,health,yaw;int32_t position[3]; } ActorState;
 #include "attack_timing.h"
@@ -68,6 +74,14 @@ typedef struct {int32_t position[3],velocity[3];unsigned life,kind,owner,mesh,te
 typedef struct {
     unsigned vest,kevlar,air_ticks,submerged,scuba_ticks,light_ticks;
 } Survival;
+/* Short-lived flock steering is rebuilt on activation and after loading. */
+typedef struct {
+    int32_t goal[3];
+    unsigned seed,wait;
+    int16_t speed,vertical;
+    uint8_t active,chase,skin,rate;
+    uint16_t cycle;
+} FlockRoute;
 #define DEBRIS_DRAW_LIMIT 272
 typedef struct {
     const MapFile *map;
@@ -112,6 +126,7 @@ typedef struct {
     uint64_t bubble_zones;
     EnemySteering steering[NY_LISTENERS];
     unsigned path_tick,monster_blockers;
+    FlockRoute *flock;
 } Campaign;
 unsigned campaign_beam(Campaign *c,const SceneCamera *view,int32_t point[3]);
 void campaign_landing(Campaign *c,Player *p,int speed);

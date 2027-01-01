@@ -407,10 +407,85 @@ static void zone_reverb(unsigned zone){
     cfg.memory=room_delay[1];cfg.delay=mmReverbBufferSize(16,8192,zone==13?75:120);
     mmReverbConfigure(&cfg);mmReverbStart(MMRC_BOTH);
 }
+/* AmbientSound is attached to the moving source. Share one voice per
+ * loop, handing it to the loudest live emitter without restarting it. */
+static unsigned audio_load_errors;
+static mm_sfxhand brute_loop[2],buzz_loop;
+static void brute_ambient(void){
+    static unsigned loaded;
+    for(unsigned fly=0;fly<2;fly++){
+        int level=0,pan=128;
+        unsigned count=fly?6:campaign.listener_count;
+        int radius=(fly?375:800)*loaded_map.unit_scale_q16/65536;
+        for(unsigned j=0;j<count;j++){
+            int32_t at[3];int side;
+            if(fly){
+                const CampaignProjectile *shot=campaign.projectiles+6+j;
+                if(!shot->life || !(shot->charged&NY_ROCKET))continue;
+                for(int k=0;k<3;k++)at[k]=shot->position[k]/65536;
+            }else{
+                unsigned i=campaign.listeners[j];
+                const ActorState *s=campaign.states+i;
+                if(loaded_map.actors[i].type!=ACTOR_BRUTE || !s->enabled || s->used || s->health<=0)continue;
+                memcpy(at,s->position,sizeof(at));
+            }
+            int volume=position_volume(at,radius,fly?255:128,&side);
+            if(volume>level){level=volume;pan=side;}
+        }
+        if(!level){
+            if(brute_loop[fly])mmEffectCancel(brute_loop[fly]);
+            brute_loop[fly]=0;
+        }else if(!brute_loop[fly]){
+            unsigned id=fly?SFX_BR_FLY:SFX_BR_HUM;
+            if(!(loaded&(1u<<fly))){
+                if(mmLoadEffect(id)){audio_load_errors++;continue;}
+                loaded|=1u<<fly;
+            }
+            mm_sound_effect e={.id=id,.rate=fly?73*16:1024,.volume=level,.panning=pan};
+            brute_loop[fly]=mmEffectEx(&e);
+        }else{
+            mmEffectVolume(brute_loop[fly],level);
+            mmEffectPanning(brute_loop[fly],pan);
+        }
+    }
+}
+/* Share a single loop among the loudest live flies. PC SoundRadius 7
+ * is 25*(7+1) world units. The controller itself is silent. */
+static void fly_ambient(void){
+    static int loaded;
+    int volume=0,pan=128;
+    int radius=200*loaded_map.unit_scale_q16/65536;
+    for(unsigned j=0;j<campaign.flock_count;j++){
+        const ActorState *s=campaign.states+loaded_map.actor_count+j;
+        if(!s->enabled || s->used || loaded_map.actors[s->last_sound].type!=ACTOR_SWARM)continue;
+        int side;
+        int gain=position_volume(s->position,radius,64,&side);
+        if(gain>volume){volume=gain;pan=side;}
+    }
+    if(!volume){
+        if(buzz_loop)mmEffectCancel(buzz_loop);
+        buzz_loop=0;
+    }else if(!buzz_loop){
+        if(!loaded){
+            if(mmLoadEffect(SFX_FLYBUZZ)){audio_load_errors++;return;}
+            loaded=1;
+        }
+        mm_sound_effect e={.id=SFX_FLYBUZZ,.rate=1024,.volume=volume,.panning=pan};
+        buzz_loop=mmEffectEx(&e);
+    }else{
+        mmEffectVolume(buzz_loop,volume);mmEffectPanning(buzz_loop,pan);
+    }
+}
 static mm_sfxhand flare_burn_handle;
 static unsigned flare_burn_end;
 static void campaign_audio_reset(void) {
     zone_reverb(0);
+    for(int i=0;i<2;i++){
+        if(brute_loop[i])mmEffectCancel(brute_loop[i]);
+        brute_loop[i]=0;
+    }
+    if(buzz_loop)mmEffectCancel(buzz_loop);
+    buzz_loop=0;
     if(flare_burn_handle)mmEffectCancel(flare_burn_handle);
     flare_burn_handle=0;flare_burn_end=0;
     for(unsigned i=0;i<24;i++)if(actor_voices[i].handle)mmEffectCancel(actor_voices[i].handle);
@@ -418,7 +493,6 @@ static void campaign_audio_reset(void) {
     for(unsigned i=0;i<16;i++)if(sound_cache[i])mmUnloadEffect(actor_sound_ids[sound_cache[i]-1]);
     memset(sound_cache,0,sizeof(sound_cache));sound_cache_bytes=0;audio_pinned_sample=0;
 }
-static unsigned audio_load_errors;
 static int audio_evict_idle(void){
     int oldest=-1;
     for(unsigned i=0;i<16;i++)if(sound_cache[i] && sound_cache[i]!=audio_pinned_sample){
@@ -527,7 +601,7 @@ static unsigned actor_ambient_sample(unsigned actor) {
     return (unsigned)a->data[12];
 }
 static void campaign_audio_tick(int paused) {
-    if(paused){flare_burn_handle=0;for(unsigned i=0;i<24;i++)actor_voices[i].handle=0;campaign.sound_count=0;return;}
+    if(paused){buzz_loop=0;brute_loop[0]=brute_loop[1]=0;flare_burn_handle=0;for(unsigned i=0;i<24;i++)actor_voices[i].handle=0;campaign.sound_count=0;return;}
     for(unsigned i=0;i<24;i++)if(actor_voices[i].handle && campaign.ticks>=actor_voices[i].until){mmEffectCancel(actor_voices[i].handle);actor_voices[i].handle=0;}
     if(sound_cache_bytes>AUDIO_CACHE_TARGET && campaign.ticks%6==0)
         audio_evict_idle(); /* Return burst space gradually as voices finish. */
@@ -623,22 +697,43 @@ static void campaign_audio_tick(int paused) {
                 flare_burn_handle=mmEffectEx(&e);flare_burn_end=UINT32_MAX;}
         } else if(flare_burn_handle){mmEffectVolume(flare_burn_handle,loudest);mmEffectPanning(flare_burn_handle,pan);}
     }
+    if(current_map){brute_ambient();fly_ambient();}
     static unsigned loaded_cues;
     static const unsigned cue_ids[]={SFX_DISP_IMPACT,SFX_MONSTER_PAIN,SFX_MONSTER_DEATH,
         SFX_GIB_LAND,SFX_WATER_IN,SFX_WATER_OUT,SFX_FLARE_START,SFX_FLARE_END,SFX_MONSTER_ALERT};
     for (unsigned i=0;i<campaign.cue_count;i++) {
         const PositionCue *cue=&campaign.cues[i];
         int pan=128,radius=(int)((int64_t)loaded_map.unit_scale_q16*1600/65536);
-        int volume=position_volume(cue->point,radius,255,&pan);
+        int surface=cue->kind==CUE_SURFACE;
+        if(cue->kind==CUE_NY && (cue->sample==BR_WALK1 || cue->sample==BR_WALK2))
+            radius=2000*loaded_map.unit_scale_q16/65536;
+        int quiet=surface && cue->sample>=HIT_WOOD1;
+        if(surface)radius=(quiet?300:1200)*loaded_map.unit_scale_q16/65536;
+        int volume=position_volume(cue->point,radius,quiet?145:255,&pan);
         if (!volume) continue;
         unsigned id;
-        if(cue->kind==CUE_NY){
+        if(surface){
+            static const unsigned samples[]={SFX_IMP01,SFX_IMP02,SFX_RICOCHET,
+                SFX_WOODHIT1,SFX_WOODHIT2,SFX_TINK1,SFX_TINK2,SFX_BPUSH1,SFX_ENDPUSH};
+            static unsigned loaded;
+            if(cue->sample>=sizeof(samples)/sizeof(*samples))continue;
+            id=samples[cue->sample];
+            if(!(loaded&(1u<<cue->sample))){
+                if(mmLoadEffect(id)){audio_load_errors++;continue;}
+                loaded|=1u<<cue->sample;
+            }
+        }else if(cue->kind==CUE_NY){
             static const unsigned samples[]={
                 SFX_NY_BRUTE0,SFX_NY_BRUTE1,SFX_NY_BRUTE2,SFX_NY_BRUTE3,
                 SFX_NY_TENTACLE0,SFX_NY_TENTACLE1,SFX_NY_TENTACLE2,SFX_NY_TENTACLE3,
                 SFX_NY_MANTA0,SFX_NY_MANTA1,SFX_NY_MANTA2,SFX_NY_MANTA3,
                 SFX_NY_NALI0,SFX_NY_NALI1,SFX_NY_NALI2,SFX_NY_NALI3,
-                SFX_NY_GENERAL0,SFX_NY_IMPACT0
+                SFX_NY_GENERAL0,SFX_NY_IMPACT0,
+                [BR_IGNITE]=SFX_BR_IGNITE,[BR_BLAST]=SFX_BR_BLAST,
+                [BR_WALK1]=SFX_BR_WALK1,[BR_WALK2]=SFX_BR_WALK2,
+                [BR_PAIN2]=SFX_BR_PAIN2,[BR_DIE2]=SFX_BR_DIE2,[BR_NEAR]=SFX_BR_NEAR,
+                [TN_CURL]=SFX_TN_CURL,[TN_WHIP]=SFX_TN_WHIP,[TN_HIT]=SFX_TN_HIT,[TN_PAIN]=SFX_TN_PAIN,
+                [RABBIT_CALL]=SFX_RABBIT_CALL
             };
             static unsigned loaded;
             if(cue->sample>=sizeof(samples)/sizeof(*samples))continue;
@@ -1407,6 +1502,10 @@ static const CampaignDebris *debris_at(unsigned i,CampaignDebris *placed) {
     for(int j=0;j<3;j++)placed->position[j]=campaign.states[actor].position[j]*65536;
     return placed;
 }
+static int rabbit_fragment(const CampaignDebris *d){
+    return d->kind==3 && ny_ready && d->owner<loaded_map.actor_count &&
+           loaded_map.actors[d->owner].type==ACTOR_RABBIT;
+}
 static void debris_visibility(const int32_t f[3],const int32_t r[3],const int32_t u[3]) {
     debris_count=debris_drawn=debris_points=debris_omitted=0;
     unsigned placed_count=current_map && !ny_ready?campaign.touch_actor_count:0;
@@ -1420,14 +1519,15 @@ static void debris_visibility(const int32_t f[3],const int32_t r[3],const int32_
         unsigned wood=0;
         if(d->kind==CONTAINER_FRAGMENT && d->mesh && d->owner<loaded_map.actor_count &&
            loaded_map.actors[d->owner].data[12])wood=1+(d->mesh-1)%WOOD_VARIANTS;
-        const PropMesh *m=wood?wood_meshes+wood-1:&debris_meshes[d->mesh];
+        int rabbit=rabbit_fragment(d);
+        const PropMesh *m=rabbit?&rabbit_chunk:wood?wood_meshes+wood-1:&debris_meshes[d->mesh];
         int scale=(int)((int64_t)d->size*16*loaded_map.unit_scale_q16/DEBRIS_UNIT_SCALE);
         int radius=m->radius*scale/4096;
         if(depth+radius<bsp_scene.near_clip || depth-radius>bsp_scene.far_clip || abs(side)>depth+radius*2 || abs(vertical)>depth+radius*2)continue;
         if(debris_drawn+m->polygons>DEBRIS_DRAW_LIMIT){debris_omitted+=m->polygons;continue;}
         if(!m->polygons)continue;
         debris_drawn+=m->polygons;
-        debris_points+=wood?wood_streams[wood-1].vertices:debris_streams[d->mesh].vertices;
+        debris_points+=rabbit?rabbit_stream.vertices:wood?wood_streams[wood-1].vertices:debris_streams[d->mesh].vertices;
         debris_list[debris_count].wood=wood;
         debris_list[debris_count].index=(uint16_t)i;
         debris_list[debris_count++].scale=scale;
@@ -1440,23 +1540,24 @@ static void debris_draw(void) {
         CampaignDebris placed;
         const CampaignDebris *d=debris_at(i,&placed);
         unsigned wood=debris_list[j].wood;
-        const PropMesh *m=wood?wood_meshes+wood-1:&debris_meshes[d->mesh];
+        int rabbit=rabbit_fragment(d);
+        const PropMesh *m=rabbit?&rabbit_chunk:wood?wood_meshes+wood-1:&debris_meshes[d->mesh];
         glPushMatrix();glTranslate3f32(d->position[0]/65536,d->position[1]/65536,d->position[2]/65536);
-        glRotateYi(-d->yaw);if(d->kind==CONTAINER_FRAGMENT || d->kind==2 || d->kind==3 || d->kind==5)glRotateXi(d->pitch);
+        glRotateYi(-d->yaw);if(d->kind==WALL_CHIP || d->kind==CONTAINER_FRAGMENT || d->kind==2 || d->kind==3 || d->kind==5)glRotateXi(d->pitch);
         glScalef32(scale,scale,scale);
         int fragment=d->kind==CONTAINER_FRAGMENT;
-        int texture=fragment?ny_fragment_texture(d->owner,wood):debris_texture_ids[d->texture];
+        int texture=rabbit?ny_textures[NY_SKINS]:d->kind==WALL_CHIP?0:fragment?ny_fragment_texture(d->owner,wood):debris_texture_ids[d->texture];
         glBindTexture(0,texture);
         if(fragment && texture)glTexParameter(0,TEXGEN_TEXCOORD);
         int32_t position[3]={d->position[0]/65536,d->position[1]/65536,d->position[2]/65536};
-        glColor(fragment && !texture?RGB15(23,14,7):debris_light(gib_lights,i,d,&bsp_scene,&lighting,&flashes,position,campaign.ticks));
+        glColor(d->kind==WALL_CHIP?RGB15(14,13,11):fragment && !texture?RGB15(23,14,7):debris_light(gib_lights,i,d,&bsp_scene,&lighting,&flashes,position,campaign.ticks));
         glPolyFmt(object_fog(position)|POLY_ALPHA(d->kind==2 ? 24 : d->kind==4 ? 25 : 31)|POLY_CULL_NONE|POLY_ID(16+i%8));
         unsigned frame=0;
         if(d->kind==1)frame=(campaign.ticks/10)%m->frames;
         if(d->kind==4)frame=(12-d->life)/2;
         if(d->kind==5 && d->life<=585)frame=DEBRIS_FLARE_OUT_FRAME;
         const short (*positions)[3]=m->positions+frame*m->vertices;
-        const CharacterStream *stream=wood?wood_streams+wood-1:&debris_streams[d->mesh];
+        const CharacterStream *stream=rabbit?&rabbit_stream:wood?wood_streams+wood-1:&debris_streams[d->mesh];
         const unsigned short *cmd=stream->data,*end=cmd+stream->words;
         unsigned bound=0;
         while(cmd<end){
@@ -2113,16 +2214,56 @@ static void emit_ring(const CampaignEffect *e,unsigned id){
     }
     glEnd();
 }
+#include "../prebuilt/tentacle134/spike.h"
+enum { STING_FACES=4 };
+static volatile unsigned sting_drawn,sting_missed;
+static int draw_sting(const CampaignProjectile *shot,const int32_t *p){
+    if(!ny_ready || !ny_bank || !ny_bank->spike_texture ||
+       fx_polygons+STING_FACES>fx_limit || fx_vertices+12>224)return 0;
+    int x=shot->velocity[0]/4096,y=shot->velocity[1]/4096,z=shot->velocity[2]/4096;
+    int h=(int)sqrt((double)(x*x+z*z)),len=(int)sqrt((double)(x*x+y*y+z*z));
+    if(!len || !fx_reserve(STING_FACES,12))return 0;
+    int forward[3]={x*256/len,y*256/len,z*256/len};
+    int right[3]={h?-z*256/h:256,0,h?x*256/h:0};
+    int up[3]={-right[2]*forward[1]/256,h*256/len,right[0]*forward[1]/256};
+    int v[4][3];
+    for(int i=0;i<4;i++)for(int k=0;k<3;k++)
+        v[i][k]=p[k]+(spike_point[i][0]*forward[k]+spike_point[i][1]*right[k]+
+                      spike_point[i][2]*up[k])/256;
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(0,ny_bank->spike_texture);
+    glTexParameter(0,TEXGEN_TEXCOORD);
+    glColor(RGB15(31,31,31));
+    glPolyFmt(object_fog(p)|POLY_ALPHA(31)|POLY_CULL_NONE);
+    glBegin(GL_TRIANGLES);
+    for(int i=0;i<4;i++)for(int j=0;j<3;j++){
+        const unsigned char *t=spike_face[i][j];
+        glTexCoord2t16(t[1]*4,t[2]*4);
+        glVertex3v16(v[t[0]][0],v[t[0]][1],v[t[0]][2]);
+    }
+    glEnd();
+    return 1;
+}
 static void world_effects_draw(void) {
+    /* Six enemy slots cost at most 24 polygons and 72 vertices. Submit
+     * the unlit PC mesh before dispersion bolts can consume the FX pool. */
+    for(unsigned i=0;i<12;i++){
+        const CampaignProjectile *shot=campaign.projectiles+i;
+        if(!shot->life || shot->charged!=NY_STING)continue;
+        int32_t p[3];
+        for(int k=0;k<3;k++)p[k]=shot->position[k]/65536;
+        if(draw_sting(shot,p))sting_drawn++;
+        else sting_missed++;
+    }
 #ifdef HAVE_DISPERSION_ASSETS
-    /* Protect projectile silhouettes before admitting trail LOD sprites. */
     for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){
         const CampaignProjectile *bolt=&campaign.projectiles[i];
         int32_t p[3];for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
+        if(bolt->charged==NY_STING)continue;
         if(bolt->charged&(NY_ROCKET|NY_STING)){
             int fire=(bolt->charged&NY_ROCKET);
             colored_sprite(p,fire?10:7,fire?explosion_ids[0]:blue_ids[0],29,
-                           fire?RGB15(31,24,16):bolt->charged==SK_BOLT?RGB15(15,24,31):RGB15(15,31,20));
+                           fire?RGB15(31,24,16):RGB15(15,24,31));
             continue;
         }
         unsigned count=DISP_BOLT_POLYGONS;
@@ -2156,7 +2297,16 @@ static void world_effects_draw(void) {
             world_sprite(p,(int)((int64_t)32*e->size*loaded_map.unit_scale_q16/(256*65536)),texture,28);continue;
         }
 #endif
-        if(e->kind==FX_BUBBLE){
+        if(e->kind==FX_STING_SPARK){
+            colored_sprite(p,radius,explosion_ids[(10-e->life)/2],e->life*3,RGB15(31,28,16));
+            continue;
+        }
+        if(e->kind==FX_PUFF){
+            unsigned age=24-e->life;
+            p[1]+=(int)((int64_t)age*loaded_map.unit_scale_q16*50/(65536*60));
+            colored_sprite(p,radius*(int)(12+age)/20,smoke_ids[age*SMOKE_FRAMES/24],
+                           (int)e->life,RGB15(24,24,24));
+        }else if(e->kind==FX_BUBBLE){
             int rad=(int)(e->size*loaded_map.unit_scale_q16/65536);
             if(rad<1)rad=1;
             sprite_quad(p,rad,bubble_id,e->life<24?e->life:24,RGB15(31,31,31),16,object_fog(p));
@@ -2184,7 +2334,7 @@ static void world_effects_draw(void) {
         }
     }
 #ifndef HAVE_DISPERSION_ASSETS
-    for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){int32_t p[3];for(int j=0;j<3;j++)p[j]=campaign.projectiles[i].position[j]/65536;effect_quad(p,(int)((int64_t)loaded_map.unit_scale_q16*5/65536),RGB15(7,23,31));}
+    for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life && campaign.projectiles[i].charged!=NY_STING){int32_t p[3];for(int j=0;j<3;j++)p[j]=campaign.projectiles[i].position[j]/65536;effect_quad(p,(int)((int64_t)loaded_map.unit_scale_q16*5/65536),RGB15(7,23,31));}
 #endif
 }
 #endif
@@ -2381,6 +2531,7 @@ static RENDER_HOT void mover_visibility(void) {
         if(e->life)demand+=e->kind==FX_RING?8:(e->kind&0x10000)?4:1;
     }
     for(unsigned i=0;i<12;i++)if(campaign.projectiles[i].life){
+        if(campaign.projectiles[i].charged==NY_STING){demand+=STING_FACES;continue;}
 #ifdef HAVE_DISPERSION_ASSETS
         demand+=(campaign.projectiles[i].charged&(NY_ROCKET|NY_STING))?1:DISP_BOLT_POLYGONS;
 #else

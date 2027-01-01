@@ -68,7 +68,7 @@ static void nali(void){
 static void wildlife(void){
     memset(a,0,sizeof(a));
     a[0]=(ActorDef){.type=ACTOR_RABBIT,.flags=2,.radius=16,.height=11,
-        .data={[8]=300,[9]=343,[15]=NY_RABBIT}};
+        .data={[8]=300,[9]=343,[12]=1,[15]=NY_RABBIT}};
     a[1]=(ActorDef){.type=ACTOR_NALI,.flags=2,.radius=21,.height=32,.data={40},.position={20,0,0}};
     ActorState *s=start();
     ScenePlane floor={.normal={0,16384,0},.distance=-11,.front=-1,.back=-1,.csg=1};
@@ -76,10 +76,14 @@ static void wildlife(void){
     advance(6);
     assert(s->phase==NY_FLEE && s->touched==3 && s->position[0]<0 && s->position[1]>0);
     s[1].used=1;
+    p.position[2]=-1200*65536;
     advance(60);
     assert(s->phase==NY_IDLE);
-    s->phase=NY_MOVE;s->timer=c.ticks+200;s->position[0]=400;s->yaw=8192;
-    advance(6);
+    /* Returning to Grazing establishes a fresh centre. Start a new sight
+     * acquisition beyond that radius, then finish the Jump tween. */
+    s->position[0]=400;s->position[2]=0;s->health=0;s->yaw=8192;
+    p.position[2]=-500*65536;
+    advance(18);
     assert(s->position[0]<400);
     campaign_release(&c);
     memset(a,0,sizeof(a));

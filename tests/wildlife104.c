@@ -56,10 +56,19 @@ int main(void){
     assert(member(781,2)->enabled && !member(781,3)->enabled);
     advance(18);
     assert(member(781,9)->enabled && p.health<2000);
+    unsigned colors=0;
+    for(int j=0;j<10;j++){
+        FlockRoute *route=c.flock+m.actors[781].data[11]+j;
+        assert(route->skin<6 && route->rate>=70 && route->rate<170);
+        colors|=1u<<route->skin;
+    }
+    assert(colors && (colors&(colors-1)));
+    printf("PASS skin mask %02x and 0.7 to 1.7 swim speed multipliers\n",colors);
     ActorState *fish=member(781,3);
     unsigned enabled=c.states[625].enabled;
     shoot(fish,10);
-    assert(fish->used && (c.states[781].health&8));
+    assert(fish->used && fish->phase==NY_DEAD && fish->enabled && (c.states[781].health&8));
+    int corpse_y=fish->position[1];advance(12);assert(fish->position[1]>corpse_y);
     assert(save_game(1,1,&c,&p,&b,&cam));
     Snapshot *snap=save_read(1);
     init(781);assert(snap && save_restore(snap,&c,&p,&b,&cam));free(snap);
@@ -87,6 +96,14 @@ int main(void){
     advance(6);assert(p.health==98);
     shoot(fish,10);assert(c.states[781].used);
     puts("PASS contact entry, separation, second bite and last casualty");
+    init(781);c.states[781].health=(1<<10)-2;
+    advance(6);fish=member(781,0);shoot(fish,5);
+    assert(!fish->used && fish->health==0);
+    shoot(fish,21);assert(fish->used && !fish->enabled && c.states[781].used);
+    int blood=0;
+    for(int k=0;k<32;k++)blood+=c.debris[k].owner==781 && c.debris[k].kind==4;
+    assert(blood==1);
+    puts("PASS zero-health survival, overkill and blood spurt");
     init(781);advance(30);
     fish=member(781,0);
     memcpy(fish->position,c.states[631].position,sizeof(fish->position));
@@ -94,16 +111,32 @@ int main(void){
     memcpy(fish->position,c.states[781].position,sizeof(fish->position));
     advance(6);assert(fish->phase==NY_MOVE || fish->phase==NY_MELEE);
     puts("PASS stranded fish flops and resumes swimming on re-entry");
-    init(841);advance(90);
+    /* ATTITUDE_Ignore is not bNonAggressive. The embedded school script
+     * only reads the latter. Verify both exported pools and an explicit
+     * non-aggressive controller separately. */
+    for(unsigned i=841;i<=847;i+=6){
+        init(i);advance(90);
+        assert(c.in_water && p.health<2000 && c.states[i].phase==NY_HUNT);
+        assert(m.actors[i].data[12]==8 && !m.actors[i].data[10]);
+    }
+    ActorDef *school=(ActorDef *)m.actors+841;
+    school->data[10]=1;init(841);advance(90);
     assert(c.in_water && p.health==2000 && c.states[841].phase==NY_MOVE);
     assert(memcmp(c.states[841].position,cam.position,12));
-    init(847);advance(90);assert(c.in_water && p.health==2000);
-    puts("PASS moving passive schools in both pools");
+    school->data[10]=0;
+    puts("PASS both ATTITUDE_Ignore pools hunt and bNonAggressive disables bites");
     init(631);advance(30);
     ActorState *fly=member(631,0);
     assert(fly->enabled);shoot(fly,20);
     assert(!fly->used && fly->health==5 && c.states[631].health==0);
-    puts("PASS horseflies do not intercept shots");
+    assert(member(631,5)->enabled && c.states[631].phase==NY_HUNT);
+    for(int i=0;i<6;i++)assert(!((c.water_zones>>campaign_zone(&m.scene,member(631,i)->position))&1));
+    stand(625,0,0);advance(3600);
+    for(int i=0;i<6;i++)assert(!member(631,i)->enabled);
+    for(int k=0;k<3;k++)p.position[k]=c.states[631].position[k]*65536;
+    assert(p.health>0);advance(60);
+    assert(member(631,5)->enabled);
+    puts("PASS nonblocking dry flies, gradual dispersal and reactivation");
     init(625);
     ActorState *rabbit=c.states+625,*other=c.states+644;
     memcpy(other->position,rabbit->position,12);other->position[0]+=100;

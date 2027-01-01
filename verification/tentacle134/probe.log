@@ -1,0 +1,33 @@
+ROM 77fc88f8bff4aae6eb45fc462c55c83ed7893eb5fe76b38042ca0f5a740c90d6
+0 (0, 50, 8192, 2860, 1180, -8765) 100
+30 (40, 50, 8191, 2860, 1180, -8765) 100
+60 (40, 50, 8191, 2860, 1180, -8765) 100
+90 (40, 50, 8191, 2860, 1180, -8765) 100
+120 (40, 50, 8191, 2860, 1180, -8765) 100
+launch 123 419 12 (3, 50, 8191, 2860, 1180, -8765)
+150 (3, 50, 8191, 2860, 1180, -8765) 100
+launch 179 419 12 (3, 50, 8191, 2860, 1180, -8765)
+180 (3, 50, 8191, 2860, 1180, -8765) 100
+210 (3, 50, 8191, 2860, 1180, -8765) 88
+launch 235 419 12 (3, 50, 8191, 2860, 1180, -8765)
+shots [123, 179, 235] HP 88 phases [0, 3, 40]
+output Hz 32728.498046875 frames 129106
+ny_tentacle0 peak 0.966 at 0.189 s
+tn_curl peak 0.169 at 2.497 s
+ny_tentacle3 peak 0.909 at 3.017 s
+tn_whip peak 0.135 at 1.343 s
+PASS NyLeve dry Tentacle, repeated spikes, damage, mixed audio and runtime diagnostics
+lost sight (41, 50, 8192, 2860, 1180, -8765)
+tn_curl peak 0.308 at 0.058 s
+evade False HP 70
+tn_whip peak 0.659 at 0.094 s
+tn_hit peak 0.488 at 0.669 s
+evade True HP 100
+tn_whip peak 0.943 at 0.026 s
+tn_hit peak 0.110 at 0.733 s
+PASS underwater swing, hit and evasion in rendered audio
+death 94 (2, 0, 8192, 2860, 1180, -8765)
+death 130 (2, 0, 8192, 2860, 1180, -8765)
+death 150 (2, 0, 8192, 2860, 1161, -8765)
+death 200 (14, 0, 8192, 2860, 1069, -8765)
+PASS delayed drop and landing

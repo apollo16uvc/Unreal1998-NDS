@@ -58,7 +58,7 @@ static void check_combat(void){
     Player p={.scale=56129,.health=100};
     Combat b={.weapon=1,.owned=2,.end={600,0,0}};
     SceneCamera cam={0};
-    for(int i=0;i<100;i++)campaign_tick(&c,&p,&b,&cam);
+    for(int i=0;i<165;i++)campaign_tick(&c,&p,&b,&cam);
     assert(p.health==93);
     campaign_shot(&c,&b,125);
     assert(c.states[0].phase==NY_DEAD && !c.states[0].health);

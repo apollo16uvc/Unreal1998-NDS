@@ -44,7 +44,7 @@ SFX_HEADER := $(patsubst build/%,build/sfx8/%,$(wildcard build/actor_sound_ids.h
 $(SFX_FILES) $(SFX_HEADER) &: tools/prepare_sfx.py prebuilt/monster_alert.wav $(wildcard prebuilt/female/*.wav) $(wildcard build/audio/*.wav build/actor_sound_ids.h)
 	python3 tools/prepare_sfx.py
 # Append UI samples to preserve the numbering of existing campaign effects.
-MENU_SOUNDS := prebuilt/menu_move.wav prebuilt/menu_enter.wav prebuilt/thunder.wav prebuilt/flight_mflare2.wav prebuilt/flight_swmp10.wav prebuilt/flight_wind01.wav $(sort $(wildcard prebuilt/nyleve/*.wav)) prebuilt/flight_call2b.wav prebuilt/flight_cough1n.wav
+MENU_SOUNDS := prebuilt/menu_move.wav prebuilt/menu_enter.wav prebuilt/thunder.wav prebuilt/flight_mflare2.wav prebuilt/flight_swmp10.wav prebuilt/flight_wind01.wav $(sort $(wildcard prebuilt/nyleve/*.wav)) prebuilt/flight_call2b.wav prebuilt/flight_cough1n.wav $(sort $(wildcard prebuilt/impact131/*.wav)) $(sort $(wildcard prebuilt/brute133/*.wav)) $(sort $(wildcard prebuilt/tentacle134/*.wav)) prebuilt/rabbit135/rabbit_call.wav prebuilt/wildlife137/flybuzz.wav
 build/game_menu.o: build/audio/soundbank.h source/menu_state.h
 build/main.o build/game_menu.o build/save_game.o: source/game_menu.h source/save_game.h source/campaign.h
 build/unreal_hud.o build/game_menu.o: source/sights.h source/unreal_hud.h source/game_menu.h
@@ -80,7 +80,8 @@ build/nitrofs/maps/vortex.lit: build/nitrofs/maps/vortex.uds prebuilt/vortex.lit
 	python3 tools/prepare_lighting.py $@
 build/nitrofs/maps/nyleve.lit build/nitrofs/maps/nyleve.pvs: build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
 	python3 tools/prepare_lighting.py $@
-build/campaign.o: source/physical.h source/carcass.h source/nyleve_pawns.h source/nali.h source/wildlife.h source/nyleve_orders.h prebuilt/nyleve_orders.h source/encounters.h prebuilt/encounters107.h
+build/main.o build/campaign.o: source/attack_timing.h
+build/campaign.o: source/brute.h source/tactics.h source/events.h source/impacts.h source/loot.h source/physical.h source/carcass.h source/nyleve_pawns.h source/nali.h source/wildlife.h source/flock.h source/nyleve_orders.h prebuilt/nyleve_orders.h source/encounters.h prebuilt/encounters107.h
 build/nitrofs/maps/nyleve.sky: prebuilt/nyleve.sky.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
 	python3 tools/prepare_lighting.py $@
 build/nitrofs/maps/nyleve.fx: prebuilt/nyleve.fx.gz build/nitrofs/maps/nyleve.uds tools/prepare_lighting.py
@@ -112,9 +113,11 @@ build/campaign.o: source/skaarj.h source/creatures.h
 build/nitrofs/textures/mips.bin: tools/texture124.py build/nitrofs/maps/nyleve.fx prebuilt/vortex64.bin
 	python3 tools/texture124.py
 build/main.o: source/world_mips.h source/mip_level.h
-build/nitrofs/maps/combat.bin: prebuilt/combat127.bin
+build/nitrofs/maps/combat.bin: prebuilt/combat127.bin prebuilt/brute133/poses.bin prebuilt/rabbit135/poses.bin prebuilt/tentacle136.bin
+	cat $^ > $@
+build/nitrofs/maps/fish.bin: prebuilt/wildlife137/fish.bin
 	cp $< $@
-NITRO_DEPS := build/nitrofs/maps/combat.bin build/nitrofs/textures/mips.bin build/nitrofs/textures/skaarj.bin $(VX64) build/nitrofs/weapons/weapon64.bin build/nitrofs/maps/nyleve.sky build/nitrofs/maps/nyleve.fx build/nitrofs/maps/nyleve.models build/nitrofs/maps/nyleve.pvs build/nitrofs/maps/nyleve.lit build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
+NITRO_DEPS := build/nitrofs/maps/fish.bin build/nitrofs/maps/combat.bin build/nitrofs/textures/mips.bin build/nitrofs/textures/skaarj.bin $(VX64) build/nitrofs/weapons/weapon64.bin build/nitrofs/maps/nyleve.sky build/nitrofs/maps/nyleve.fx build/nitrofs/maps/nyleve.models build/nitrofs/maps/nyleve.pvs build/nitrofs/maps/nyleve.lit build/nitrofs/maps/vortex.links build/nitrofs/maps/nyleve.links build/nitrofs/textures/menu.bin build/nitrofs/maps/vortex.lit build/nitrofs/maps/vortex.pvs $(wildcard build/nitrofs/maps/*.uds build/nitrofs/weapons/* build/nitrofs/textures/*) build/nitrofs/soundbank.bin
 endif
 ifneq ($(wildcard build/vortex_props.h),)
 CFLAGS_ARM += -DHAVE_VORTEX_PROPS
@@ -199,7 +202,7 @@ test-enemy-budget:
 test-fixtures:
 	@for file in package_data.h bsp_data.h weapons.h textures.h surface_detail_assets.h \
 	    nitrofs/maps/vortex.uds nitrofs/maps/nyleve.uds audio/soundbank.bin; do \
-	    test -s build/$$file || { echo "Missing build/$$file. Run python3 rebuild.py 130 --inputs inputs.zip first." >&2; exit 1; }; \
+	    test -s build/$$file || { echo "Missing build/$$file. Run python3 rebuild.py 137 --inputs inputs.zip first." >&2; exit 1; }; \
 	done
 	python3 tests/dense_maps.py
 test-sanitize: test-fixtures
@@ -233,3 +236,5 @@ test-lighting: build/nitrofs/maps/vortex.lit
 test-gameplay:
 	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c source/save_game.c tests/gameplay113.c -lm -o build/gameplay113
 	build/gameplay113
+	$(CC) -std=c11 -O2 -Wall -Wextra -Werror -Isource source/scene.c source/player.c source/map_file.c source/combat.c source/dispersion.c source/campaign.c source/movers.c source/save_game.c tests/events132.c -lm -o build/events132
+	build/events132

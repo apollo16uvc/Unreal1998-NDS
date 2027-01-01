@@ -27,8 +27,8 @@ run() {
 
 for name in map_file_test portal_test model_visibility_test campaign_test \
     vortex_logic_test vortex_events loot97 nyleve86_test nyleve87_test \
-    awareness98 brute99 tactics100 creatures101 nali102 skaarj103 wildlife104 \
-    physics106 encounters107 navigation126 combat127 behavior130 gameplay113 lighting_test flash_lighting glow_trace_test weapon_lighting; do
+    awareness98 brute99 brute133 tactics100 creatures101 nali102 skaarj103 wildlife104 \
+    physics106 physics131 events132 encounters107 navigation126 combat127 tentacle134 rabbit135 behavior130 gameplay113 lighting_test flash_lighting glow_trace_test weapon_lighting; do
     run "$name" "tests/$name.c" $objects
 done
 

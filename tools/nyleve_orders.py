@@ -30,13 +30,13 @@ for i,(a,p,r) in enumerate(zip(actors,props,rows)):
         args=['NY_ORDER',find(p.get('OrderTag'),'PatrolPoint'),rows[find(p.get('FirstHatePlayerEvent'))][2] if p.get('FirstHatePlayerEvent') else 0,
               find(p.get('AlarmTag'),'AlarmPoint'),round(60*p.get('TimeBetweenAttacks',1)),round(100*p.get('RefireRate',.2))]
     elif cls=='BiterFishSchool':
-        args=['NY_SCHOOL',p.get('schoolsize',12),scale(p.get('schoolradius',120)),scale(180),int(p.get('bNonAggressive',p.get('AttitudeToPlayer',0)==4))]
+        args=['NY_SCHOOL',p.get('schoolsize',12),scale(p.get('schoolradius',120)),scale(180),int(p.get('bNonAggressive',False)),0,p.get('fishcolor',8)]
     elif cls=='HorseFlySwarm':
-        args=['NY_SWARM',p.get('swarmsize',20),scale(p.get('swarmradius',120)),scale(200)]
+        args=['NY_SWARM',p.get('swarmsize',20),scale(p.get('swarmradius',120)),scale(200),int(p.get('bOnlyIfEnemy',True))]
     elif cls=='bird1':
         args=['NY_BIRD',find(p.get('GoalTag'),'AlarmPoint'),scale(p.get('CircleRadius',500)),scale(p.get('AirSpeed',300)),int(p.get('bCircle',False))]
     elif cls=='NaliRabbit':
-        args=['NY_RABBIT',0,scale(p.get('WanderRadius',350)),scale(400),round(100*p.get('OddsOfAppearing',1))]
+        args=['NY_RABBIT',0,scale(p.get('WanderRadius',350)),scale(400),round(100*p.get('OddsOfAppearing',1)),(8192-p.get('Rotation',[0,0,0])[1]//2)&32767,int(p.get('bStayClose',True))]
     elif cls=='ThrowStuff':
         x,y,z=p['throwVect']
         args=['NY_THROW',find(p['Event']),scale(x),scale(z),scale(-y)]

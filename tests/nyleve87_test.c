@@ -32,12 +32,17 @@ static void check_dispatcher(void){
     assert(c.states[709].position[2]>m.actors[709].position[2]);
     assert(c.states[778].last_sound==426);
     assert(c.states[657].used);
-    advance(227);
+    /* LesserBrute patrols at 60% of 130 UU/s. Check the actual two-second
+     * stop and next destination, independently of the lift timer. */
+    while(c.ticks<297 && c.states[714].phase!=NY_PAUSE)advance(1);
+    assert(c.states[714].phase==NY_PAUSE && c.states[714].last_sound==304);
+    assert(c.states[714].timer==c.ticks+120);
+    advance(297-c.ticks);
     assert(c.states[657].used);
     advance(65);
     assert(!c.states[657].used && c.states[657].health==180);
     assert(c.states[778].last_sound==323 || c.states[778].last_sound==-2);
-    assert(c.states[714].phase==NY_PAUSE);
+    assert(c.states[714].phase==NY_PATROL && c.states[714].last_sound==212);
     advance(180);
     assert(c.states[714].last_sound!=304);
     assert(c.states[785].last_sound!=362);
@@ -85,13 +90,13 @@ static void check_life(void){
     }
     assert(moving>0);
     init(781);
-    advance(15);
+    advance(90);
     printf("Pool zone %d, health %d\n",c.in_water,p.health);
     assert(c.in_water && p.health<2000);
     init(841);
-    advance(15);
-    assert(c.in_water && p.health==2000);
-    puts("PASS triggered bird, horsefly formation, hostile and passive fish");
+    advance(90);
+    assert(c.in_water && p.health<2000 && c.states[841].phase==NY_HUNT);
+    puts("PASS triggered bird, horsefly formation, bites in both NyLeve pools");
 }
 static void check_shot(void){
     ActorDef enemy={.type=ACTOR_TENTACLE,.flags=2,.radius=24,.height=31,
@@ -100,7 +105,7 @@ static void check_shot(void){
     campaign_release(&c);
     assert(campaign_init(&c,&empty,0));
     p=(Player){.health=100,.scale=56129};b=(Combat){.weapon=1,.owned=2,.end={600,0,0}};cam=(SceneCamera){0};
-    for(int j=0;j<100 && !c.projectiles[6].life;j++)advance(1);
+    for(int j=0;j<130 && !c.projectiles[6].life;j++)advance(1);
     assert(c.projectiles[6].life && p.health==100);
     campaign_shot(&c,&b,125);
     advance(80);

@@ -19,6 +19,8 @@ void movers_rebuild(Movers *m);
 void movers_release(Movers *m);
 void movers_trigger(Movers *m,unsigned actor,int untrigger);
 void movers_tick(Movers *m,Player *p);
+/* Clearance probes for AI, physics and spawn placement never signal a bump. */
+int movers_clear(Movers *m,const int32_t point[3],const int32_t extent[3]);
 int movers_open(void *context,const int32_t point[3],const int32_t extent[3]);
 int movers_trace(const Movers *m,const int32_t start[3],const int32_t end[3],SceneHit *hit,unsigned *actor);
 unsigned movers_revision(void);

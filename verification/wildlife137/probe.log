@@ -1,0 +1,16 @@
+ROM 5574b1d109852e3b50be18a51f48e3db4a848af1cc38a5f77f8d797fb8f64c8d
+FlyBuzz sample 1 3360 0 1 172
+ready (1,) (518784,) (0,) (0,)
+631 7369 256 -949
+24 6 7171 (7409, 259, -920) (100,)
+52 6 7171 (7445, 248, -891) (100,)
+124 6 7171 (7496, 253, -982) (100,)
+flies peak members 6 buzz handles [0, 7171]
+flybuzz peak 0.189 at 0.050 s
+flybuzz peak 0.191 at 2.495 s
+841 -3317 -4404 -2622
+24 7 0 (-3285, -4415, -2604) (96,)
+52 7 0 (-3227, -4404, -2622) (88,)
+124 7 0 (-3209, -4504, -2722) (88,)
+fish peak members 7 buzz handles [0]
+PASS fly activation, buzz on/off, fish activation, health decrease, audio and GPU diagnostics

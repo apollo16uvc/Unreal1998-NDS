@@ -7,7 +7,7 @@ static CampaignDebris *moving_actor(Campaign *c,unsigned i){
         CampaignDebris *d=c->debris+j;
         if(d->life && d->kind==ACTOR_MOTION && d->owner==i)return d;
     }
-    CampaignDebris *d=new_debris(c,i);
+    CampaignDebris *d=motion_slot(c,i);
     if(!d)return NULL;
     d->kind=ACTOR_MOTION;d->life=1800;
     for(int k=0;k<3;k++)d->position[k]=c->states[i].position[k]*65536;
@@ -44,13 +44,17 @@ static void push_props(Campaign *c,const Player *p){
         double vx=p->velocity[0],vz=p->velocity[2],speed=sqrt(vx*vx+vz*vz);
         CampaignDebris *d=moving_actor(c,i);
         if(!d)return;
+        /* Motion records do not render. Use their yaw field for the
+         * remaining push sound timeout, including across saved games. */
+        if(!d->yaw)position_cue(c,CUE_SURFACE,PUSH_START,s->position);
+        d->yaw=18;
         double ratio=fmin(120.0,20+speed*60/scale)*scale/(60*speed);
         d->velocity[0]=vx*ratio;d->velocity[2]=vz*ratio;
         if(!d->velocity[1])d->velocity[1]=25*scale/60;
     }
 }
 static int motion_open(Campaign *c,unsigned i,int32_t at[3],int32_t e[3]){
-    if(!scene_box_open(&c->map->scene,at,e) || !movers_open(&c->movers,at,e))return 0;
+    if(!scene_box_open(&c->map->scene,at,e) || !movers_clear(&c->movers,at,e))return 0;
     for(unsigned k=0;k<c->blocker_count;k++){
         unsigned j=c->blockers[k];
         ActorState *s=c->states+j;
@@ -63,6 +67,7 @@ static int motion_open(Campaign *c,unsigned i,int32_t at[3],int32_t e[3]){
     }
     return 1;
 }
+static void corpse_hit(Campaign *,unsigned,unsigned,const int32_t [3],const int32_t [3],int,int,int);
 static void motion_step(Campaign *c,CampaignDebris *d){
     unsigned i=d->owner;
     if(i>=c->map->actor_count){d->life=0;return;}
@@ -70,6 +75,7 @@ static void motion_step(Campaign *c,CampaignDebris *d){
     const ActorDef *a=c->map->actors+i;
     if(s->used || !s->enabled || s->phase==LOOT_RELEASED){d->life=0;return;}
     int prop=pushable(a),scale=c->map->unit_scale_q16;
+    if(prop && d->yaw>0 && !--d->yaw)position_cue(c,CUE_SURFACE,PUSH_END,s->position);
     int r=prop?a->radius-1:8,h=prop?a->height-1:5;
     int32_t extent[3]={r,h,r};
     /* Some PC cylinders start a few units inside the DS box hull.
@@ -98,7 +104,7 @@ static void motion_step(Campaign *c,CampaignDebris *d){
         for(int j=0;j<3;j++)d->velocity[j]=d->velocity[j]*15/16;
     }
     d->velocity[1]-=(int)((int64_t)scale*gravity/3600);
-    if(d->velocity[1]<-16*scale)d->velocity[1]=-16*scale;
+    if(d->velocity[1]<-20*scale)d->velocity[1]=-20*scale;
     for(int axis=0;axis<3;axis++){
         int next=d->position[axis]+d->velocity[axis];
         int32_t at[3];memcpy(at,s->position,sizeof(at));at[axis]=next/65536;
@@ -108,14 +114,41 @@ static void motion_step(Campaign *c,CampaignDebris *d){
         }
         int speed=(int)((int64_t)d->velocity[axis]*60/scale);
         if(axis==1 && speed<0){
-            if(speed<-200){
-                position_cue(c,CUE_IMPACT,0,s->position);
-                if(a->type==ACTOR_BREAKABLE && a->data[12]==10){
-                    d->life=0;release_loot(c,i,1);return;
-                }
+            /* A fast body can cross an entire collision height in one
+             * tick. Settle at the last open height, not mid-air. */
+            int low=at[1],high=s->position[1];
+            while(high-low>1){
+                at[1]=low+(high-low)/2;
+                if(motion_open(c,i,at,extent))high=at[1];else low=at[1];
             }
-            d->velocity[0]=d->velocity[0]*2/3;d->velocity[2]=d->velocity[2]*2/3;
-            if(abs(d->velocity[0])+abs(d->velocity[2])<scale/12){d->life=0;return;}
+            s->position[1]=high;d->position[1]=high*65536;
+            if(speed<-200){
+                if(!prop && speed<-1000){
+                    corpse_hit(c,i,200,s->position,s->position,0,0,0);
+                    return;
+                }
+                if(a->type==ACTOR_BREAKABLE){
+                    int barrel=a->data[12]==10;
+                    if(barrel || speed<-500)s->health-=barrel?100:1-speed/30;
+                    if(s->health< -a->data[12]){
+                        release_loot(c,i,1,barrel?10000:0);
+                        return;
+                    }
+                }
+                if(prop)position_cue(c,CUE_SURFACE,a->type==ACTOR_STEEL?HIT_STONE2:HIT_WOOD2,s->position);
+                else position_cue(c,CUE_GIB,0,s->position);
+            }
+            /* SteelBarrel.HitWall retains 80% of tangential velocity. */
+            int steel_barrel=a->type==ACTOR_STEEL && a->radius<16;
+            for(int j=0;j<3;j+=2)d->velocity[j]=steel_barrel?d->velocity[j]*4/5:d->velocity[j]*2/3;
+            if(abs(d->velocity[0])+abs(d->velocity[2])<scale/12 && !d->yaw){d->life=0;return;}
+        }
+        if(!prop && axis!=1 && !d->bounces && abs(speed)>60){
+            d->velocity[axis]=-d->velocity[axis]*7/10;
+            d->velocity[1]=d->velocity[1]*9/10;
+            if(abs(d->velocity[1])<120*scale/60)d->bounces=1;
+            position_cue(c,CUE_GIB,0,s->position);
+            continue;
         }
         d->velocity[axis]=a->type==ACTOR_STEEL && a->radius<16?-d->velocity[axis]/3:0;
     }

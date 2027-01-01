@@ -1,0 +1,9 @@
+#define SFX_BR_BLAST    245
+#define SFX_BR_DIE2    246
+#define SFX_BR_FLY    247
+#define SFX_BR_HUM    248
+#define SFX_BR_IGNITE    249
+#define SFX_BR_NEAR    250
+#define SFX_BR_PAIN2    251
+#define SFX_BR_WALK1    252
+#define SFX_BR_WALK2    253

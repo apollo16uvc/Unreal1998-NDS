@@ -1,0 +1,4 @@
+#define SFX_TN_CURL    254
+#define SFX_TN_HIT    255
+#define SFX_TN_PAIN    256
+#define SFX_TN_WHIP    257

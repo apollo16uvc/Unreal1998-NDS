@@ -34,12 +34,14 @@ static const EnemyMesh *ny_enemy_lods(const NyModel *m){
     return NULL;
 }
 typedef struct {
-    int wood_texture;
+    int wood_texture,spike_texture;
     uint16_t state[NY_CAPACITY];
     unsigned count;
     NyModel models[NY_CAPACITY];
     uint16_t commands[NY_COMMANDS/2];
     int16_t poses[NY_POSES/6][3],attacks[EXTRA_POINTS][3];
+    uint8_t tent[TENT_FRAMES][TENT_STRIDE][3];
+    int16_t tent_scratch[TENT_STRIDE][3];
     ModelProbe lights[NY_CAPACITY];
     uint64_t zones[NY_CAPACITY];
     SightRay rays[NY_CAPACITY][2];
@@ -52,9 +54,11 @@ static uint8_t *map_scratch(void){
     if(!storage)storage=malloc(sizeof(NyBank)>MAP_SCRATCH_BYTES?sizeof(NyBank):MAP_SCRATCH_BYTES);
     return storage;
 }
-static int ny_textures[NY_SKINS];
+#include "../prebuilt/rabbit135/chunk.h"
+enum { NY_FISH_BASE=25, NY_EXTRA_FISH=5, NY_TEXTURES=NY_SKINS+1+NY_EXTRA_FISH };
+static int ny_textures[NY_TEXTURES];
 static void ny_release(void){
-    if(ny_bank)glDeleteTextures(NY_SKINS,ny_textures);
+    if(ny_bank)glDeleteTextures(NY_TEXTURES,ny_textures);
     ny_bank=NULL;ny_ready=0;
 }
 static int ny_load(void){
@@ -63,15 +67,26 @@ static int ny_load(void){
     NyBank *bank=ny_bank=(NyBank *)map_scratch();
     if(!bank){fclose(f);return 0;}
     memset(bank,0,sizeof(*bank));
-    glGenTextures(NY_SKINS,ny_textures);
+    glGenTextures(NY_TEXTURES,ny_textures);
+    glBindTexture(0,ny_textures[NY_SKINS]);
+    if(!tracked_texture(GL_RGB16,32,32,TEXGEN_TEXCOORD,rabbit_skin,NULL) ||
+       !tracked_palette(16,rabbit_skin+512))goto fail;
     /* Palette matching compares live source addresses. Stage every skin in
      * a distinct part of the unused pose bank, outside DTCM, until all
      * uploads have finished. The pose read then recycles the whole area. */
-    _Static_assert(NY_SKINS*2080<=NY_POSES,"NyLeve upload staging");
+    _Static_assert((NY_SKINS+NY_EXTRA_FISH)*2080<=NY_POSES,"NyLeve upload staging");
     if(fread(bank->poses,2080,NY_SKINS,f)!=NY_SKINS)goto fail;
-    for(unsigned i=0;i<NY_SKINS;i++){
-        const uint8_t *data=(const uint8_t *)bank->poses+2080*i;
-        glBindTexture(0,ny_textures[i]);
+    /* Replace the shared single fish tile and append the other five. */
+    FILE *fish=fopen("nitro:/maps/fish.bin","rb");
+    if(!fish)goto fail;
+    uint8_t *tiles=(uint8_t *)bank->poses;
+    int complete=fread(tiles+NY_FISH_BASE*2080,2080,1,fish)==1 &&
+        fread(tiles+NY_SKINS*2080,2080,NY_EXTRA_FISH,fish)==NY_EXTRA_FISH;
+    fclose(fish);
+    if(!complete)goto fail;
+    for(unsigned i=0;i<NY_SKINS+NY_EXTRA_FISH;i++){
+        const uint8_t *data=tiles+2080*i;
+        glBindTexture(0,ny_textures[i+(i>=NY_SKINS)]);
         if(!tracked_texture(GL_RGB16,64,64,TEXGEN_TEXCOORD,data,NULL) ||
            !tracked_palette(16,data+2048))goto fail;
     }
@@ -92,12 +107,14 @@ static int ny_load(void){
         bank->state[i]=m->slot;
         /* WoodFragments uses the full-size wooden box skin, including
          * when the source was a barrel. Resolve it before loot swaps. */
-        if(a->type==ACTOR_BREAKABLE && a->data[12]==20 && m->words){
+        if((a->type==ACTOR_TENTACLE || (a->type==ACTOR_BREAKABLE && a->data[12]==20)) && m->words){
             unsigned skin=bank->commands[m->commands/2]>>4;
             if(skin>=NY_SKINS)goto fail;
-            bank->wood_texture=ny_textures[skin];
+            if(a->type==ACTOR_TENTACLE)bank->spike_texture=ny_textures[skin];
+            else bank->wood_texture=ny_textures[skin];
         }
         if(a->type!=ACTOR_SCHOOL && a->type!=ACTOR_SWARM)continue;
+        if(a->type==ACTOR_SCHOOL && bank->commands[m->commands/2]>>4!=NY_FISH_BASE)goto fail;
         for(int j=0;j<a->data[7];j++){
             if(bank->count>=NY_CAPACITY)goto fail;
             unsigned n=j?bank->count++:i;
@@ -120,6 +137,7 @@ static int ny_load(void){
     f=fopen("nitro:/maps/combat.bin","rb");
     if(!f){ny_release();return 0;}
     if(fread(bank->attacks,1,sizeof(bank->attacks),f)!=sizeof(bank->attacks))goto fail;
+    if(fread(bank->tent,1,sizeof(bank->tent),f)!=sizeof(bank->tent))goto fail;
     fclose(f);return 1;
 fail:
     fclose(f);ny_release();return 0;
@@ -158,7 +176,8 @@ static __attribute__((noinline,target("arm"))) void ny_select(unsigned budget,un
         const NyModel *m=ny_display_model(bank,i);
         const ActorState *a=campaign.states+ny_bank->state[i];
         int previous=bank->retained[i];bank->retained[i]=0;
-        if(a->used || !a->enabled || (loaded_map.actors[m->slot].flags&ACTOR_HIDDEN))continue;
+        int carcass=loaded_map.actors[m->slot].type==ACTOR_SCHOOL && a->phase==NY_DEAD;
+        if((a->used && !carcass) || !a->enabled || (loaded_map.actors[m->slot].flags&ACTOR_HIDDEN))continue;
         int d=0,x=0,y=0;
         for(int j=0;j<3;j++){
             int v=a->position[j]-retail_camera.position[j];
@@ -277,18 +296,22 @@ static __attribute__((noinline,target("arm"))) void ny_draw(void){
         const ActorState *state=campaign.states+ny_bank->state[i];
         int pawn=ny_pawn(loaded_map.actors[m->slot].type);
         int type=loaded_map.actors[m->slot].type;
-        if(type==ACTOR_SCHOOL && m->frames==16)frame=(campaign.ticks/4+i)%8+(state->phase==NY_MELEE?8:0);
-        if(type==ACTOR_RABBIT && m->frames==16){
-            int flee=state->phase==NY_FLEE;
-            frame=(campaign.ticks/(flee?3:state->phase==NY_MOVE?5:12)+i)%8+
-                  (flee || state->phase==NY_MOVE?8:0);
+        unsigned fish_skin=0;
+        if(type==ACTOR_SCHOOL && m->frames==16){
+            const FlockRoute *route=campaign.flock+(ny_bank->state[i]-loaded_map.actor_count);
+            fish_skin=route->skin;
+            if(state->phase==NY_DEAD)frame=0;
+            else if(state->phase==NY_DROP)frame=(state->timer&1?8:0)+(campaign.ticks/24+i)%8;
+            else frame=(route->cycle+((campaign.ticks+m->slot)%3)*route->rate)/200%8;
         }
+        /* The resident eight entries sample the four Flying poses twice. */
+        if(type==ACTOR_SWARM && m->frames==8)frame=((campaign.ticks/2+i)%4)*2;
         if(type==ACTOR_BIRD && m->frames>1){
             if(state->phase==NY_DEAD || state->phase==NY_RECOVER)frame=0;
             else if(loaded_map.actors[m->slot].data[7] && state->phase==NY_MOVE)
                 frame=(campaign.ticks/3+i)%m->frames;
         }
-        if(pawn && m->frames>=32){
+        if(pawn && type!=ACTOR_TENTACLE && m->frames>=32){
             unsigned age=campaign.ticks-state->timer;
             AttackClip attack=ny_attack(type,state->phase);
             frame=(campaign.ticks/6+i)&7;
@@ -309,16 +332,30 @@ static __attribute__((noinline,target("arm"))) void ny_draw(void){
                 frame=base+attack_sample(attack,age,8);
             }
             else if(ny_tactical_phase(state->phase) || state->phase==NY_MOVE || (state->phase==NY_HUNT && type!=ACTOR_TENTACLE) || state->phase==NY_PATROL ||
-               state->phase==NY_DODGE || state->phase==NY_ALARM)frame+=8;
+               state->phase==NY_DODGE || state->phase==NY_ALARM){
+                if(type==ACTOR_BRUTE)frame=8+brute_cycle(campaign.ticks,ny_bank->state[i],state->phase)*8/100;
+                else frame+=8;
+            }
             else if(state->phase==NY_DROP)frame=31;
             else if(state->phase==NY_DEAD)frame=24+(age>=35?7:age/5);
         }
         const int16_t (*pose)[3]=ny_bank->poses+m->pose/6+frame*m->stride;
-        if(pawn && type!=ACTOR_NALI && state->health>0 && m->frames>=32){
+        if(type==ACTOR_RABBIT && m->stride==RABBIT_STRIDE){
+            pose=ny_bank->attacks+RABBIT_BASE+rabbit_frame(state,campaign.ticks)*RABBIT_STRIDE;
+            pose=pose_transition(scene_generation,ny_bank->state[i],campaign.ticks,
+                                 state->phase,state->timer,pose,m->stride);
+        }
+        if(type==ACTOR_TENTACLE && m->stride==TENT_STRIDE){
+            TentPose t=tent_pose(state->phase,campaign.ticks-state->timer,campaign.ticks+i);
+            tent_unpack(ny_bank->tent_scratch,ny_bank->tent,t);
+            pose=pose_transition(scene_generation,ny_bank->state[i],campaign.ticks,
+                                 t.clip,t.clip==141?0:state->timer,ny_bank->tent_scratch,TENT_STRIDE);
+        }else if(pawn && type!=ACTOR_NALI && state->health>0 && m->frames>=32){
             unsigned group=frame/8;
             int extra=ny_extra_pose(type,state->phase,m->stride);
             if(extra>=0){
-                pose=ny_bank->attacks+extra+(frame%8)*m->stride;
+                unsigned sample=extra==BRUTE_FIGHTER?0:frame%8;
+                pose=ny_bank->attacks+extra+sample*m->stride;
                 group=5+extra;
             }
             pose=pose_transition(scene_generation,ny_bank->state[i],campaign.ticks,
@@ -359,7 +396,8 @@ static __attribute__((noinline,target("arm"))) void ny_draw(void){
         }
         if(type==ACTOR_SEAWEED)mesh_rotate(&field,2,sinLerp((campaign.ticks*63+i*1103)&32767)/6);
         if((type==ACTOR_BIRD && state->phase==NY_DEAD) ||
-           (type==ACTOR_SCHOOL && state->phase==NY_DROP))mesh_rotate(&field,2,8192);
+           (type==ACTOR_SCHOOL && (state->phase==NY_DROP || state->phase==NY_DEAD)))
+            mesh_rotate(&field,2,state->phase==NY_DEAD && (i&1)?-8192:8192);
         if(pawn || type==ACTOR_BIRD || type==ACTOR_RABBIT || type==ACTOR_SCHOOL || type==ACTOR_SWARM)mesh_rotate(&field,1,8192-state->yaw);
         if(type==ACTOR_FLYING_BODY && state->phase==NY_MOVE)mesh_rotate(&field,0,(campaign.ticks-state->timer)*667);
         if(campaign.role[m->slot]==ROLE_BODY && state->timer>campaign.ticks &&
@@ -382,7 +420,7 @@ static __attribute__((noinline,target("arm"))) void ny_draw(void){
                 if(!count)continue;
             }
             if(key!=last){
-                glBindTexture(0,ny_textures[key>>4]);
+                glBindTexture(0,ny_textures[fish_skin?NY_SKINS+fish_skin:(unsigned)key>>4]);
                 glTexParameter(0,TEXGEN_TEXCOORD|(ny_cutout(key)?GL_TEXTURE_COLOR0_TRANSPARENT:0));
                 int alpha=key&8?18:31;
                 if(fading){

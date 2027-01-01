@@ -1,0 +1,5 @@
+PASS wall impact normal, smoke, chip direction and expiry
+PASS stacked support loss, debris restore and flare priority
+PASS flare blast damages exposed wood and respects solid cover
+PASS fragment water-entry damping and shared splash
+PASS dying interval, post-mortem damage and high fall breakup

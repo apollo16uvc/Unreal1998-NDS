@@ -51,7 +51,7 @@ int main(void){
                     if(threshold){
                         assert(d->mesh<=WOOD_VARIANTS);
                         assert(d->size>=base/2 && d->size<=base*6/5);
-                    }else assert(d->mesh<=11 && d->size==150);
+                    }else assert(d->mesh<=11 && d->size>=179/2 && d->size<=179*6/5);
                     pieces++;
                 }
                 assert(pieces==(threshold==5?6:threshold==15?8:threshold?12:7));

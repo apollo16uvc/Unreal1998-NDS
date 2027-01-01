@@ -3,6 +3,50 @@
 /* NyLeve contains LesserBrutes. Keep the low projectile bits available
  * for existing lighting and effects. Zero owner denotes pre-R99 saves. */
 enum { ROCKET_OWNER_SHIFT=12, ROCKET_TICKS=7*60 };
+/* ScriptedPawn.AdjustAim applies half the random error in 65536-turn
+ * units. Predict horizontal movement only, with a shorter lead near cover.
+ * The PC sets Velocity before copying the pawn's adjusted ProjectileSpeed. */
+static void ny_projectile_aim(Campaign *c,unsigned skill,int accuracy,int lead_target,const Player *p,
+                      const int32_t *muzzle,const int32_t *target,int32_t *delta,int distance){
+    int factor=240-50*(int)skill-(int)(random_value(c)%51);
+    int32_t predicted[3];
+    int64_t dot=0,mag=0;
+    for(int k=0;k<3;k++){
+        int v=p->velocity[k]*30LL/65536;
+        int n=delta[k]+v;
+        dot+=(int64_t)n*delta[k];mag+=(int64_t)n*n;
+    }
+    if(mag && distance){
+        int align=(int)(dot*100/((int64_t)distance*(int)sqrt((double)mag)));
+        if(align<0)align=0;
+        if(align<100)factor=factor*(1100-10*align)/100;
+    }
+    memcpy(predicted,target,sizeof(predicted));
+    if(lead_target && skill>1){
+        unsigned speed=skill>2?770:700;
+        unsigned lead=70+random_value(c)%61;
+        if(lead>100)lead=100;
+        int ticks=(int)((int64_t)distance*60*65536*lead/(speed*(int64_t)c->map->unit_scale_q16*100));
+        for(int k=0;k<3;k+=2)predicted[k]+=(int)((int64_t)p->velocity[k]*ticks/65536);
+        if(!ny_clear_path(c,muzzle,predicted))
+            for(int k=0;k<3;k+=2)predicted[k]=(target[k]+predicted[k])/2;
+    }
+    if(!ny_clear_path(c,muzzle,predicted)){
+        predicted[1]+=35*p->scale/65536;
+        if(!ny_clear_path(c,muzzle,predicted))memcpy(predicted,target,sizeof(predicted));
+    }
+    int error=accuracy*factor/100;
+    int yaw=((int)(random_value(c)%(2*error))-error)/4;
+    if(yaw>4096)yaw=4096;
+    if(yaw< -4096)yaw=-4096;
+    SceneCamera turn={.yaw=yaw};
+    int32_t f[3],right[3],up[3];
+    scene_axes(&turn,f,right,up);
+    int x=predicted[0]-muzzle[0],z=predicted[2]-muzzle[2];
+    delta[0]=(-x*f[2]-z*f[0])/4096;
+    delta[1]=predicted[1]-muzzle[1];
+    delta[2]=(x*f[0]-z*f[2])/4096;
+}
 static int ny_rocket(Campaign *c,const ActorState *s,const int32_t *target,
                      const Player *player,int side){
     unsigned slot=(unsigned)(s-c->states);
@@ -17,10 +61,8 @@ static int ny_rocket(Campaign *c,const ActorState *s,const int32_t *target,
     }
     if(!ny_clear_path(c,s->position,muzzle))return 0;
     int distance=(int)sqrt((double)ny_delta(muzzle,target,delta));
-    if(player && pawn_skill(c,c->map->actors+slot)>1){
-        int ticks=(int)((int64_t)distance*60*65536/(700*c->map->unit_scale_q16));
-        if(ticks>60)ticks=60;
-        for(int k=0;k<3;k++)delta[k]+=(int)((int64_t)player->velocity[k]*ticks/65536);
+    if(player){
+        ny_projectile_aim(c,pawn_skill(c,c->map->actors+slot),side?750:800,1,player,muzzle,target,delta,distance);
         distance=(int)sqrt((double)delta[0]*delta[0]+(double)delta[1]*delta[1]+(double)delta[2]*delta[2]);
     }
     if(!distance || (player && ny_friend_in_lane(c,s,muzzle,delta,distance)))return 0;
@@ -34,7 +76,7 @@ static int ny_rocket(Campaign *c,const ActorState *s,const int32_t *target,
             p->velocity[k]=(int32_t)((int64_t)delta[k]*c->map->unit_scale_q16*700/(distance*60));
         }
         if(player)ny_report(c,slot,target);
-        ny_voice(c,ACTOR_BRUTE,3,muzzle);
+        position_cue(c,CUE_NY,BR_IGNITE,muzzle);
         return 1;
     }
     return 0;
@@ -75,13 +117,13 @@ static void ny_explode(Campaign *c,Player *p,CampaignProjectile *shot,const int3
         if(damage){
             /* Pawn.TakeDamage caps same-class damage at 35 percent. */
             if(a->type==ACTOR_BRUTE && s->health>0)damage=damage*35/100;
-            damage_from(c,i,damage,s->position,at,OTHER_DAMAGE);
+            damage_from(c,i,damage,s->position,at,OTHER_DAMAGE,damage*300);
             if(a->type==ACTOR_NALI && owner && owner<=c->map->actor_count)
                 ny_frighten(c,i,(int)owner-1);
         }
     }
     spawn_fx(c,ACTOR_EXPLOSION,42,180,at);
-    position_cue(c,CUE_NY,16,at);
+    position_cue(c,CUE_NY,BR_BLAST,at);
 }
 static void ny_rocket_tick(Campaign *c,Player *p,CampaignProjectile *shot,
                            const int32_t *from,const int32_t *to){

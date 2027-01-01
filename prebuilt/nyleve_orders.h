@@ -39,19 +39,19 @@
     {584, 1171, NY_NODE, 275, 1200, 0, 0, 0, 0, 0}, /* PatrolPoint13 */
     {587, 1182, NY_NODE, 562, 0, 0, 0, 0, 0, 0}, /* AlarmPoint15 */
     {588, 1183, NY_NODE, 565, 0, 0, 0, 0, 0, 0}, /* AlarmPoint22 */
-    {625, 2427, NY_RABBIT, 0, 439, 343, 50, 0, 0, 0}, /* NaliRabbit4 */
+    {625, 2427, NY_RABBIT, 0, 439, 343, 50, 8192, 1, 0}, /* NaliRabbit4 */
     {630, 2495, NY_BIRD, 0, 877, 257, 0, 0, 0, 0}, /* bird1 */
-    {631, 2507, NY_SWARM, 6, 103, 171, 0, 0, 0, 0}, /* HorseFlySwarm1 */
-    {632, 2509, NY_SWARM, 5, 110, 171, 0, 0, 0, 0}, /* HorseFlySwarm0 */
+    {631, 2507, NY_SWARM, 6, 103, 171, 1, 0, 0, 0}, /* HorseFlySwarm1 */
+    {632, 2509, NY_SWARM, 5, 110, 171, 1, 0, 0, 0}, /* HorseFlySwarm0 */
     {636, 2531, NY_BIRD, 0, 877, 257, 1, 0, 0, 0}, /* Bird4 */
     {643, 2547, NY_BIRD, 0, 877, 257, 0, 0, 0, 0}, /* Bird7 */
-    {644, 2548, NY_RABBIT, 0, 439, 343, 50, 0, 0, 0}, /* NaliRabbit3 */
+    {644, 2548, NY_RABBIT, 0, 439, 343, 50, 8192, 1, 0}, /* NaliRabbit3 */
     {647, 2559, NY_BIRD, 0, 877, 257, 1, 0, 0, 0}, /* Bird0 */
     {649, 2561, NY_BIRD, 0, 877, 257, 0, 0, 0, 0}, /* Bird6 */
     {657, 2660, NY_FACTORY, 257, 0, 0, 696, 469, 0, 0}, /* CreatureFactory2 */
     {658, 2667, NY_FACTORY, 0, 0, 0, 694, 507, 558, 559}, /* CreatureFactory7 */
     {660, 2698, NY_FACTORY, 0, 0, 0, 694, 448, 487, 0}, /* CreatureFactory6 */
-    {692, 3931, NY_SCHOOL, 12, 428, 154, 0, 0, 0, 0}, /* BiterFishSchool5 */
+    {692, 3931, NY_SCHOOL, 12, 428, 154, 0, 0, 8, 0}, /* BiterFishSchool5 */
     {696, 3938, NY_ORDER, 0, 0, 0, 60, 20, 0, 0}, /* LesserBrute9 */
     {707, 4116, NY_BIRD, 0, 877, 257, 0, 0, 0, 0}, /* Bird12 */
     {709, 4119, NY_BODY, 0, 0, 0, 0, 0, 0, 0}, /* thrownbody0 */
@@ -66,8 +66,8 @@
     {762, 4478, NY_BIRD, 0, 106, 257, 0, 0, 0, 0}, /* Bird18 */
     {772, 4540, NY_ORDER, 495, 166, 0, 60, 20, 0, 0}, /* LesserBrute1 */
     {778, 4628, NY_ORDER, 0, 0, 426, 12, 80, 0, 0}, /* LesserBrute3 */
-    {779, 4636, NY_RABBIT, 0, 439, 343, 100, 0, 0, 0}, /* NaliRabbit16 */
-    {781, 4650, NY_SCHOOL, 10, 439, 154, 0, 0, 0, 0}, /* BiterFishSchool4 */
+    {779, 4636, NY_RABBIT, 0, 439, 343, 100, 15096, 1, 0}, /* NaliRabbit16 */
+    {781, 4650, NY_SCHOOL, 10, 439, 154, 0, 0, 8, 0}, /* BiterFishSchool4 */
     {785, 4743, NY_ORDER, 362, 0, 0, 60, 20, 0, 0}, /* LesserBrute4 */
     {786, 4745, NY_BIRD, 0, 219, 514, 0, 0, 0, 0}, /* Bird19 */
     {791, 4780, NY_ORDER, 0, 0, 0, 60, 20, 0, 0}, /* LesserBrute8 */
@@ -75,11 +75,11 @@
     {822, 5043, NY_BIRD, 0, 877, 257, 1, 0, 0, 0}, /* Bird15 */
     {832, 5099, NY_BIRD, 0, 877, 257, 1, 0, 0, 0}, /* Bird11 */
     {840, 5318, NY_BIRD, 575, 428, 257, 0, 0, 0, 0}, /* Bird3 */
-    {841, 5319, NY_SCHOOL, 7, 439, 154, 1, 0, 0, 0}, /* BiterFishSchool1 */
+    {841, 5319, NY_SCHOOL, 7, 439, 154, 0, 0, 8, 0}, /* BiterFishSchool1 */
     {845, 5586, NY_BIRD, 0, 877, 257, 0, 0, 0, 0}, /* Bird8 */
-    {846, 5587, NY_RABBIT, 0, 439, 343, 50, 0, 0, 0}, /* NaliRabbit5 */
-    {847, 5588, NY_SCHOOL, 7, 439, 154, 1, 0, 0, 0}, /* BiterFishSchool0 */
-    {865, 5690, NY_RABBIT, 0, 300, 343, 100, 0, 0, 0}, /* NaliRabbit9 */
+    {846, 5587, NY_RABBIT, 0, 439, 343, 50, 8192, 1, 0}, /* NaliRabbit5 */
+    {847, 5588, NY_SCHOOL, 7, 439, 154, 0, 0, 8, 0}, /* BiterFishSchool0 */
+    {865, 5690, NY_RABBIT, 0, 300, 343, 100, 32312, 1, 0}, /* NaliRabbit9 */
     {908, 5883, NY_NODE, 913, 240, 0, 0, 0, 0, 0}, /* PatrolPoint1 */
     {913, 5888, NY_NODE, 916, 120, 0, 0, 0, 0, 0}, /* PatrolPoint6 */
     {916, 5891, NY_NODE, 945, 300, 0, 0, 0, 0, 0}, /* PatrolPoint7 */

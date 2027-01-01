@@ -1,0 +1,5 @@
+PASS dispatcher relative delays, sparse slots, reentry suppression and saved continuation
+PASS active overlap checks, repeat, disable, shoot exclusion and separate pawn releases
+PASS capacity, player touch, unavailable and blocked points, delayed retry and spawn events
+PASS bump forwarding, silent probes, balanced contacts and multi-key reversal
+PASS NyLeve CaveLift, WaLift, factory contact volumes and spawn point bindings

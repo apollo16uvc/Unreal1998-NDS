@@ -66,7 +66,8 @@ static void ny_tactical(Campaign *c,const ActorDef *a,ActorState *s,
         if(distance>1000*scale/65536)aggression+=100;
         if(v[1]<-140*scale/65536)aggression-=20;
         s->timer=c->ticks;
-        if(s->health*4<a->data[0]*3 && random_value(c)%100<70)s->phase=NY_RUSH;
+        /* LesserBrute.GoBerserk uses class health, even on map overrides. */
+        if(s->phase==NY_RUSH || (s->health<135 && random_value(c)%100<70))s->phase=NY_RUSH;
         else if(aggression>(int)(random_value(c)%200))s->phase=NY_ADVANCE;
         else s->phase=(random_value(c)&1)?NY_STRAFE_LEFT:NY_STRAFE_RIGHT;
     }

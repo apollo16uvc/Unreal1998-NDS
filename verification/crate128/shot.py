@@ -53,9 +53,10 @@ try:
             assert read('debris_omitted')[0]==0
             if 'wood_cmd1' in w.symbols:
                 assert read('debris_drawn')[0]>12*4
-    for k in ('vram_registry_failures','vram_address_errors','diagnostic_overflows','diagnostic_underflows'):
+    for k in ('vram_registry_failures','vram_address_errors','diagnostic_overflows','diagnostic_underflows','audio_load_errors'):
         assert not read(k)[0],k
     assert peak_p<=2048 and peak_v<=6144
+    print('PASS audio load errors',read('audio_load_errors')[0])
     print('PASS two shots, 12 fragments, clip released, peaks',peak_p,peak_v)
 finally:
     s.close()

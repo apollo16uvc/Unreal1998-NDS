@@ -61,8 +61,7 @@ static void changed(void){
     nearby.owner=NULL;
     geometry_revision++;
 }
-int movers_open(void *context,const int32_t p[3],const int32_t e[3]) {
-    Movers *m=context;
+static int query_open(Movers *m,const int32_t p[3],const int32_t e[3],int bump) {
     int rebuild=nearby.owner!=m;
     for(int j=0;j<3;j++)
         if(p[j]-e[j]<nearby.low[j] || p[j]+e[j]>nearby.high[j])rebuild=1;
@@ -79,7 +78,7 @@ int movers_open(void *context,const int32_t p[3],const int32_t e[3]) {
     }
     for(unsigned n=0;n<(total<=128?nearby.count:total);n++){
         unsigned i=total<=128?nearby.ids[n]:n;
-        if(collides(m,i,p,e)){m->states[i].bumped=1;return 0;}
+        if(collides(m,i,p,e)){if(bump)m->states[i].bumped=1;return 0;}
     }
     return 1;
 }
@@ -178,9 +177,15 @@ int movers_init(Movers *m,const MapFile *map) {
     return 1;
 }
 void movers_release(Movers *m){changed();free(m->states);free(m->triangles);memset(m,0,sizeof(*m));}
+int movers_clear(Movers *m,const int32_t p[3],const int32_t e[3]) {
+    return query_open(m,p,e,0);
+}
+int movers_open(void *context,const int32_t p[3],const int32_t e[3]) {
+    return query_open(context,p,e,1);
+}
 static void start(MoverState *s,unsigned target,int opening) {
     for(int j=0;j<3;j++){s->start_position[j]=s->position[j];s->start_rotation[j]=s->rotation[j];}
-    if(opening && !s->active && !s->key)s->events|=4;
+    if(opening && (!s->direction || (!s->active && !s->key)))s->events|=4;
     if(!opening && s->direction)s->events|=2;
     s->target=target;s->direction=(unsigned)opening;s->active=1;s->elapsed=0;s->wait=0;
 }
@@ -198,12 +203,18 @@ void movers_trigger(Movers *m,unsigned actor,int untrigger) {
     for(unsigned i=0;i<m->map->mover_count;i++) {
         const MoverDef *d=&m->map->movers[i];MoverState *s=&m->states[i];
         if(d->actor!=actor || s->locked)continue;
-        if(d->mode==MOVER_CONTROL) {
-            if(untrigger){if(s->contacts)s->contacts--;if(!s->contacts)trigger_move(s,d,s->key ? s->key-1 : 0,0);}
-            else {s->contacts++;trigger_move(s,d,1,1);}
-        } else if(!untrigger && d->mode==MOVER_TOGGLE) {
+        if(d->mode==MOVER_CONTROL || (d->mode==MOVER_TOGGLE && !untrigger)) {
             int opening=s->active ? !s->direction : !s->key;
-            trigger_move(s,d,opening ? 1 : s->key ? s->key-1 : 0,opening);
+            if(d->mode==MOVER_CONTROL){
+                if(untrigger){if(!s->contacts || --s->contacts)continue;}
+                else if(s->contacts++)continue;
+                opening=!untrigger;
+                if(s->active && s->direction==(unsigned)opening)continue;
+            }
+            /* Reverse the current segment, including the middle keys of a lift. */
+            if(s->active)trigger_move(s,d,s->key,opening);
+            else if(opening && s->key+1<d->key_count)start(s,s->key+1,1);
+            else if(!opening && s->key)start(s,s->key-1,0);
         } else if(d->mode==MOVER_TIMED && !untrigger && !s->active && !s->key && !s->wait)start(s,1,1);
     }
 }
@@ -219,6 +230,7 @@ void movers_tick(Movers *m,Player *p) {
             (d->mode==MOVER_STAND || (d->mode==MOVER_BUMP && s->bumped)));
         int standing=check && p->grounded && overlaps(&s->bounds,probe,extent) &&
             !collides(m,i,point,extent) && collides(m,i,probe,extent);
+        if(s->bumped && !s->locked && (d->mode!=MOVER_BUMP || (!s->active && !s->key)))s->events|=16;
         if(!s->locked && !s->active && !s->key && ((d->mode==MOVER_BUMP && s->bumped) || (d->mode==MOVER_STAND && standing)))start(s,1,1);
         s->bumped=0;
         if(s->wait && --s->wait==0)start(s,s->key ? s->key-1 : 0,0);
@@ -250,14 +262,24 @@ void movers_tick(Movers *m,Player *p) {
                 for(int j=0;j<9;j+=3){v[j]+=shift[0];v[j+1]+=shift[1];v[j+2]+=shift[2];}
             }
         }else transform(m,i);
+        int carried=0;
         if(standing) {
             int32_t moved[3];for(int j=0;j<3;j++)moved[j]=point[j]+s->position[j]-old.position[j];
-            if(scene_box_open(&m->map->scene,moved,extent))for(int j=0;j<3;j++){p->position[j]+=(s->position[j]-old.position[j])*65536;point[j]=moved[j];}
+            carried=scene_box_open(&m->map->scene,moved,extent);
+            if(carried)for(int j=0;j<3;j++){p->position[j]+=(s->position[j]-old.position[j])*65536;point[j]=moved[j];}
         }
         unsigned encroach=(d->flags>>1)&3;
         if(collides(m,i,point,extent) && encroach!=3) {
             if(encroach==2)p->health=0;
-            else {*s=old;transform(m,i);if(encroach==1)start(s,old.direction ? old.key : 1,!old.direction);continue;}
+            else {
+                if(carried)for(int j=0;j<3;j++){
+                    p->position[j]-=(s->position[j]-old.position[j])*65536;
+                    point[j]=rounded(p->position[j]);
+                }
+                *s=old;transform(m,i);
+                if(encroach==1)trigger_move(s,d,old.key,!old.direction);
+                continue;
+            }
         }
         if(t==65536) {
             s->key=s->target;s->active=0;

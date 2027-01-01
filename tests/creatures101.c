@@ -28,7 +28,8 @@ int main(void){
     reset(ACTOR_MANTA,110);c.states->last_sound=-2;c.states->phase=NY_MOVE;
     step(3);p.position[2]=-900*65536;step(40);assert(p.health==100);
     puts("PASS skill health, Easy neutrality, contact damage, recoil, escape and missed attack");
-    reset(ACTOR_TENTACLE,90);step(54);
+    reset(ACTOR_TENTACLE,90);step(125);
+    assert(c.states->phase==NY_UNCURL && !c.projectiles[6].life);step(1);
     assert(c.projectiles[6].life==419 && c.projectiles[6].position[1]<-30*65536);
     step(15);assert(p.health==88 && p.velocity[2]<0);
     p.position[2]=-3000*65536;step(45);

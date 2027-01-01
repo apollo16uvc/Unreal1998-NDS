@@ -1,0 +1,28 @@
+ROM 110680d2f8034fea0930fdb8ed123ff779a5a8b113247bb501915afe5de20292
+0 (1, 180, 8192, 2860, 1110, -8765) 100 0 0
+launch 2 419 21 (16, 180, 8191, 2860, 1110, -8765)
+20 (16, 180, 8191, 2860, 1110, -8765) 100 7171 7434
+launch 22 419 21 (3, 180, 8191, 2860, 1110, -8765)
+40 (20, 180, 8191, 2866, 1101, -8765) 79 7171 7434
+60 (20, 180, 8191, 2905, 1102, -8765) 79 7171 7434
+80 (20, 180, 8191, 2944, 1102, -8765) 79 7171 0
+100 (20, 180, 8191, 2977, 1102, -8765) 79 7171 0
+launch 117 419 21 (37, 180, 8191, 3006, 1101, -8765)
+120 (37, 180, 8191, 3011, 1102, -8765) 79 7171 10753
+shots [2, 22, 117] HP 58 hum True flight True ended True
+output Hz 32728.498046875 frames 76588
+br_ignite peak 0.969 at 0.070 s
+br_blast peak 0.982 at 1.297 s
+br_fly peak 0.723 at 1.008 s
+br_hum peak 0.346 at 1.907 s
+br_walk1 peak 0.390 at 1.793 s
+br_walk2 peak 0.426 at 1.433 s
+whip peak 0.170 at 1.915 s
+PASS NyLeve volley, damage, moving audio handles and runtime diagnostics
+evade False HP 86
+whip peak 0.954 at 0.075 s
+whip peak 0.694 at 0.398 s
+evade True HP 100
+whip peak 0.884 at 0.037 s
+whip peak 0.125 at 0.444 s
+PASS melee swing, hit and evasion in rendered audio

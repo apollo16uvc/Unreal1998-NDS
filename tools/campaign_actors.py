@@ -79,6 +79,8 @@ def pack_actors(package,vertex,units):
             data[2]=name(p,'InitialState','BumpOpenTimed');data[3]=p.get('NumKeys',b'\2')[0]
             data[4]=int(bool(p.get('bDamageTriggered',b'\0')[0]));data[5]=round(number(p,'DamageThreshold',0))
             for k,key in enumerate(['OpeningSound','OpenedSound','ClosingSound','ClosedSound','MoveAmbientSound']):data[6+k]=sound(p,key)
+            data[11]=name(p,'BumpEvent')
+            data[12]=name(p,'PlayerBumpEvent')
         elif cls=='SpecialEvent':
             data[0]=text(message(p,'Message'));data[1]=integer(p,'Damage',0)
             data[2]={'DamageInstigator':1,'KillInstigator':2,'PlaySoundEffect':3,'PlayersPlaySoundEffect':4,'PlayAmbientSoundEffect':5,'PlayerPath':6}.get(package.names[name(p,'InitialState')],0)

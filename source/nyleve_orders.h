@@ -26,6 +26,12 @@ static void ny_alert(Campaign *c,unsigned i){
      * preserve that stamp, so FirstHatePlayerEvent survives reacquisition. */
     if(a->data[15]==NY_ORDER && a->data[8] && !s->touched)campaign_event(c,a->data[8],0);
     s->last_sound=-2;
+    if(a->type==ACTOR_TENTACLE){
+        position_cue(c,CUE_NY,TN_CURL,s->position);
+        s->phase=NY_UNCURL;s->timer=c->ticks;
+        s->touched=c->ticks+attack_end(ny_attack(a->type,NY_UNCURL));
+        return;
+    }
     s->phase=NY_MOVE;
     s->touched=c->ticks+45-pawn_skill(c,a)*5;
 }
@@ -65,14 +71,16 @@ static void ny_spawn(Campaign *c,const ActorDef *a,ActorState *s,const SceneCame
     unsigned n=a->data[13]?3:a->data[12]?2:1,first=random_value(c)%n;
     for(unsigned j=0;j<n;j++){
         unsigned slot=a->data[11+(j+first)%n];
+        if(!slot || slot>=c->map->actor_count || !c->states[slot].enabled)continue;
         const int32_t *at=c->states[slot].position;
         int32_t v[3],box[3]={a->radius,a->height-2,a->radius};
         int dist=ny_delta(camera->position,at,v);
         int facing=f[0]*v[0]+f[1]*v[1]+f[2]*v[2];
         if(dist<72*72 || (facing>0 && ny_clear_path(c,camera->position,at)))continue;
-        if(!scene_box_open(&c->map->scene,at,box) || !movers_open(&c->movers,at,box) ||
-           !campaign_open(c,at,box))continue;
+        if(!scene_box_open(&c->map->scene,at,box) || !movers_clear(&c->movers,at,box) ||
+           !actors_clear(c,at,box))continue;
         memcpy(s->position,at,sizeof(s->position));
+        queue(c,c->map->actors[slot].event,0,0,(int)slot);
         s->health=a->type==ACTOR_MANTA && c->skill<=1?a->data[0]*3/5:a->data[0];s->used=0;s->yaw=c->map->actors[slot].data[0];
         s->last_sound=a->data[7]?a->data[7]:-1;
         s->phase=a->data[7]?NY_PATROL:NY_IDLE;

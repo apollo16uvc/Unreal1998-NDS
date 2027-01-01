@@ -1,4 +1,18 @@
-# Unreal DS revision 130
+# Unreal DS revision 137
+
+R137 updates NyLeve fish schools, horsefly swarms, animation, skins and positional sound. [PC audit and verification](verification/wildlife137/RESULTS.md)
+
+R136 slows repeated Brute volleys and restores full Tentacle playback and spike rendering. [Timing and verification](verification/combat136/RESULTS.md)
+
+R135 restores Nali Rabbit grazing, escape, animations, sounds and damage responses. [PC comparison and verification](verification/rabbit135/RESULTS.md)
+
+R134 updates Tentacle attacks, swimming, awareness, sounds, animations and death physics. [PC comparison and melonDS captures](verification/tentacle134/RESULTS.md)
+
+R133 updates NyLeve's LesserBrute attacks, movement, animation and positional sounds. [PC comparisons and verification](verification/brute133/RESULTS.md)
+
+R132 extends scripted events, dispatchers, triggers, factories and movers in Vortex and NyLeve. [PC script references, tests and scope](verification/events132/RESULTS.md)
+
+R131 updates destruction, debris, corpse physics, weapon impacts and environmental interactions. [Verification and captures](verification/physics131/RESULTS.md)
 
 R130 improves Nali retreat and threat selection, wildlife reactions and roaming, and the NyLeve Brute alarm sequence. [PC script comparisons and verification](verification/behavior130/RESULTS.md)
 
@@ -18,13 +32,127 @@ R122 fixes gaps in the NyLeve waterfall when seen from the ledge and pool. [Befo
 
 R118–R121 update world allocation, transparency, coronas and ventilation shaft lighting. [Comparison captures, limits and reproduction steps](verification/render121/RESULTS.md)
 
-Run `python3 rebuild.py 130 --inputs inputs.zip` from the project root.
+From the R137 project directory with the asset requirements installed, run the following commands. Add `--native` to the first command for an installed BlocksDS SDK. The default uses the project's SDK Docker image.
 
-## Revision 95
+```sh
+python3 rebuild.py 137 --inputs inputs.zip
+make test
+```
 
-Run `python3 rebuild.py 95 --inputs inputs.zip`. [Draw distance and atmospheric fog tests](verification/distance95/RESULTS.md) cover all four presets in melonDS.
+The host suite uses a C11 compiler with AddressSanitizer and UndefinedBehaviorSanitizer. Run `make test-sanitize` for the instrumented C tests alone. The tests use the assets staged during the build. They require no separate PC installation.
 
-The updates since R85 include expanded NyLeve gameplay, higher resolution textures, [improved world visibility](verification/nyleve93/RESULTS.md) and [128×128 NyLeve sky layers](verification/nyleve94/RESULTS.md).
+## Revision 114
+
+R114 corrected the verification suite and preserved the R113 ROM. [Verification results](verification/stability114/RESULTS.md)
+
+## Revision 113
+
+This release combines the R108–R113 gameplay requests. It keeps the earlier R108 and R109 enemy visibility changes. Those builds retain their original revision numbers.
+
+The Automag now shares its reserve with ShellBoxes. Tap the flashlight in inventory to illuminate the surface under your aim. In water, aim down to dive and hold B to rise. After death, choose Restart or an occupied save. [Rules, controls, test results and DS limitations](verification/gameplay113/RESULTS.md)
+
+From the standalone R113 source archive run `python3 rebuild.py 113 --inputs inputs.zip` with the project's BlocksDS Docker image, or add `--native` with the matching BlocksDS SDK installed. Run `make test-gameplay test-enemy-budget` after building. The release ROM SHA-256 is `082e043c2d6b92350ae2fb133e758b134cff55e28368425b6eb68e882b90c7ac`.
+
+## Revision 109
+
+R109 improves the Brute, Manta, Tentacle and Skaarj meshes used when the scene cannot fit full detail. It preserves animated outlines and skin seams and adds an intermediate mesh for each enemy. All four keep the original animation frames. [Model comparisons and tests](verification/enemies109/RESULTS.md)
+
+The standalone R109 source archive includes the generated inputs. Run `python3 rebuild.py 109 --inputs inputs.zip` from the extracted directory with the project's BlocksDS Docker image, or add `--native` with the matching BlocksDS SDK installed. Run `make test-enemy-budget` for the host tests. The release ROM SHA-256 is `c5b8044b6ecc4b8af77ff5174fdc8d9e9121007798484bb4dfaf08351680a39b`.
+
+## Revision 108
+
+R108 keeps live enemies on screen when the DS geometry budget is tight. The renderer reserves complete animated models for visible threats first. It restores detail as capacity allows and protects nearby and sampled world surfaces. [Comparison and test results](verification/enemies108/RESULTS.md)
+
+The standalone R108 source archive includes the generated inputs. Run `python3 rebuild.py 108 --inputs inputs.zip` from the extracted directory with the project's BlocksDS Docker image, or add `--native` with the matching BlocksDS SDK installed. Run `make test-enemy-budget` for the host tests. The release ROM SHA-256 is `856345cdbd7dbe729e2bcdbab26cfbdac95ecde3404eb8cb7817dee1416ee95a`.
+
+## Revision 107
+
+R107 encounter and difficulty checks for Vortex and NyLeve. [Details and tests](verification/encounters107/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R107 source update. Run `python3 rebuild.py 107 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 106
+R105 environmental physics and R106 carcasses, damage reactions and gibs. Use Options → Test Map to launch either playable level. [Details and tests](verification/physics106/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R106 source update. Run `python3 rebuild.py 106 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 104
+NyLeve wildlife, fish schools, swarm movement and animal reactions. [Details and tests](verification/wildlife104/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R104 source update. Run `python3 rebuild.py 104 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 103
+Skaarj Warrior combat, animation clips and alarm recovery. [Details and tests](verification/skaarj103/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R103 source update. Run `python3 rebuild.py 103 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 102
+R101 adds Manta and Tentacle combat. R102 adds Nali retreat, escape and the NyLeve death encounter. [Details and tests](verification/creatures102/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R102 source update. Run `python3 rebuild.py 102 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 100
+NyLeve combat adds tactical movement, evasive manoeuvres and local coordination. [Details and tests](verification/tactics100/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R100 source update. Run `python3 rebuild.py 100 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 99
+NyLeve LesserBrutes fire paired rockets with skill-based splash damage. [Details and tests](verification/brute99/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R99 source update. Run `python3 rebuild.py 99 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 98
+NyLeve enemies now hear weapon fire and movement, search the last known position and resume patrols. [Details and tests](verification/awareness98/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R98 source update. Run `python3 rebuild.py 98 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 97
+NyLeve’s Falls now has destructible containers and collectible drops. [Details and tests](verification/loot97/RESULTS.md)
+
+Extract the R89 source and overlay the cumulative R97 source update. Run `python3 rebuild.py 97 --inputs inputs.zip` with the shared inputs archive.
+
+## Revision 96
+Video → Draw Distance controls fog density as well as range. The castle has storm-lit haze, NyLeve has a layer of mist along the ridges and Vortex blends cool ship lighting into warmer corridor fog. Far remains the default.
+
+Extract the R89 source, then extract the cumulative R96 update over it. Put the shared inputs.zip beside rebuild.py and run `python3 rebuild.py 96 --inputs inputs.zip` from that directory.
+
+[Atmospheric fog verification and comparisons](verification/fog96/RESULTS.md)
+
+[Draw distance verification and screenshots](verification/distance95/RESULTS.md)
+
+[Revision 94 sky textures](verification/nyleve94/RESULTS.md)
+
+## Revision 89
+
+Vortex Rikers now draws its world materials and prop skins at 64×64. Door and mover details use 27 shared 64×64 pages for 55 regions. Extract the ROM archive before launching.
+
+Place the shared `inputs.zip` beside `rebuild.py` and run `python3 rebuild.py 89 --inputs inputs.zip`. Use `--native` for the pinned local SDK. Only the R89 source snapshot is bundled.
+
+[Texture formats, testing and limitations](verification/vortex89/RESULTS.md)
+
+## Revision 88
+
+NyLeve’s Falls uses 64×64 world materials, sky layers, animated surfaces and model skins. The shared first-person weapon skins, pistol patches and radial effect mask also use 64×64. Extract the ROM archive before launching the game.
+
+Place the shared `inputs.zip` beside `rebuild.py` and run `python3 rebuild.py 88 --inputs inputs.zip`. Use `--native` for the pinned local SDK. R88 is the only revision bundled in this source archive.
+
+[Texture formats, testing and limitations](verification/nyleve88/RESULTS.md)
+
+## Revision 87
+
+NyLeve’s Falls now uses the PC map’s named trigger targets, patrol routes and navigation links for its encounters. The DS runs native behavior code. New creature poses and 32×32 skins are included in the map pack.
+
+Place the shared `inputs.zip` beside `rebuild.py` and run `python3 rebuild.py 87 --inputs inputs.zip`. Append `--native` for the pinned local SDK. This source release contains R87 only. Earlier revisions and their test records are separate releases.
+
+[NyLeve testing, behavior coverage and limitations](verification/nyleve87/RESULTS.md)
+
+## Revision 86
+
+NyLeve’s Falls follows Vortex Rikers in the campaign. For the DS build, copy the ROM to your device or open it in melonDS. The normal campaign exit carries the player into the wreck. Walk forward through the opening, turn right, and follow the bends into the valley.
+
+To rebuild, extract the R86 source archive, place the shared `inputs.zip` beside `rebuild.py`, and run `python3 rebuild.py 86 --inputs inputs.zip`. Append `--native` for the pinned local SDK. Only the R86 snapshot is included in this archive. Historical builds require the corresponding earlier source releases.
+
+[NyLeve changes, reproduction steps and limitations](verification/nyleve86/RESULTS.md)
 
 ## Revision 85
 
@@ -564,9 +692,8 @@ Engine/Maps/Entry.unr and Source/Unreal. The ISO SHA-1 is
 
 The helper extracts PC packages into local/pc. Use --assets to select an
 existing directory containing maps and packages. Start with an empty extraction
-directory if the PC data changes. The compiler runs after conversion. The
-root revision's make test also uses PC data. Its historical tests look for
-../unreal-engine-reference and /workspace/unreal-assets/packages.
+directory if the PC data changes. The compiler runs after conversion. R114 tests read the staged build files.
+Some archived revisions also require local PC data outside the build tree.
 
 ## Where to work
 

@@ -204,13 +204,13 @@ static void flash_tick(FlashLighting *l,Campaign *c,uint64_t visible,
     }
     for(unsigned i=0;i<12;i++){
         const CampaignProjectile *bolt=c->projectiles+i;
-        if(!bolt->life)continue;
+        if(!bolt->life || bolt->charged==NY_STING)continue; /* unlit mesh, no point light */
         unsigned stage=(bolt->charged>>1)&7;
         int32_t p[3];
         for(int j=0;j<3;j++)p[j]=bolt->position[j]/65536;
-        static const uint8_t rocket_rgb[3]={21,10,3},sting_rgb[3]={4,16,5};
+        static const uint8_t rocket_rgb[3]={21,10,3};
         const uint8_t *color=(bolt->charged&NY_ROCKET)?rocket_rgb:
-                             bolt->charged==NY_STING?sting_rgb:bolt_rgb[stage<5?stage:0];
+                             bolt_rgb[stage<5?stage:0];
         flash_add(l,s,eye,visible,p,color,BOLT_RADIUS,1,&count,&dirty);
     }
     for(unsigned i=0;i<4;i++){

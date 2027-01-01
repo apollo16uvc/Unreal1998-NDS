@@ -1,0 +1,8 @@
+UE package version 61
+HorseFly script matches compiled package text
+HorseFlySwarm script matches compiled package text
+BiterFish script matches compiled package text
+BiterFishSchool script matches compiled package text
+AmbientFish resident poses match {'all': {'start': 0, 'frames': 11, 'rate': 30.0}, 'swim1': {'start': 0, 'frames': 8, 'rate': 30.0}, 'bite': {'start': 8, 'frames': 3, 'rate': 30.0}}
+Firefly resident poses match {'all': {'start': 0, 'frames': 5, 'rate': 30.0}, 'still': {'start': 0, 'frames': 1, 'rate': 30.0}, 'flying': {'start': 0, 'frames': 4, 'rate': 30.0}, 'fastfly': {'start': 4, 'frames': 2, 'rate': 30.0}}
+6 unique 64-square skins, FlyBuzz loop samples 13440

@@ -61,7 +61,13 @@ int main(void){
     s=start(ACTOR_BRUTE,NY_MOVE,1100);
     actor.data[15]=NY_ORDER;actor.data[10]=60;actor.data[11]=100;
     step(40);assert(s->phase==NY_ATTACK && s->timer==3 && !c.projectiles[8].life);
-    step(1);assert(s->phase==NY_LEFT && s->timer==41 && c.projectiles[8].life==419);
+    step(1);assert(s->touched==86 && !c.projectiles[8].life);
+    step(44);assert(!c.projectiles[8].life);
+    step(18);assert(c.projectiles[8].life);
+    s=start(ACTOR_BRUTE,NY_MOVE,1100);
+    actor.data[15]=NY_ORDER;actor.data[10]=12;actor.data[11]=80;
+    step(41);assert(s->touched>=86 && s->touched<=161);
+    step(44);assert(!c.projectiles[8].life);
     s=start(ACTOR_BRUTE,NY_MOVE,1100);
     step(3);
     ScenePlane wall={.normal={0,0,16384},.distance=-700,.front=-1,.back=-1,.csg=1};
@@ -72,7 +78,7 @@ int main(void){
     step(28);assert(p.health==100);
     step(1);assert(p.health==86 && s->phase==NY_PUNCH_END);
     step(18);assert(p.health==86 && s->timer==0 && s->phase==NY_PUNCH_END);
-    puts("PASS moving volley, immediate refire, covered second muzzle, punch and recovery");
+    puts("PASS moving volley, bounded refire, covered second muzzle, punch and recovery");
 
     s=start(ACTOR_TENTACLE,NY_MOVE,80);c.water_zones=1;
     step(3);assert(s->phase==NY_MELEE);
@@ -120,6 +126,9 @@ int main(void){
     assert(pose_transition(2,10,8,3,2,from,1)==from);
     assert(ny_extra_pose(ACTOR_BRUTE,NY_PUNCH,233)==8*233);
     assert(ny_extra_pose(ACTOR_BRUTE,NY_PUNCH,135)==-1);
-    assert(ny_extra_pose(ACTOR_MANTA,NY_WHIP_RUN,135)+8*135==EXTRA_POINTS);
+    assert(ny_extra_pose(ACTOR_MANTA,NY_WHIP_RUN,135)+8*135==BRUTE_T8);
+    assert(ny_extra_pose(ACTOR_BRUTE,NY_WINDUP,233)==BRUTE_T8);
+    assert(ny_extra_pose(ACTOR_BRUTE,NY_RUSH,233)+8*233==BRUTE_FIGHTER);
+    assert(ny_extra_pose(ACTOR_BRUTE,NY_READY,233)+233==RABBIT_BASE);
     puts("PASS pose tween, actor and map isolation, auxiliary bank boundaries");
 }

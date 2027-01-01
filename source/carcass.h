@@ -19,7 +19,7 @@ static int gibbed(Campaign *c,int type,int overkill){
         (overkill-25)*1000>total*(20+(int)(random_value(c)%100)) && random_value(c)%5!=0);
 }
 static void corpse_hit(Campaign *c,unsigned i,unsigned damage,const int32_t at[3],
-                       const int32_t origin[3],int bullet,int fatal){
+                       const int32_t origin[3],int bullet,int fatal,int momentum){
     ActorState *s=c->states+i;
     const ActorDef *a=c->map->actors+i;
     int type=a->type,mass=body_mass(type);
@@ -38,11 +38,26 @@ static void corpse_hit(Campaign *c,unsigned i,unsigned damage,const int32_t at[3
         s->health-=(int)damage;
         chunks=s->health<=-40;
     }
-    int force=(int)fmin(330,damage*900.0/(mass+200));
+    int force=(int)fmin(450,3.0*momentum/(mass+200));
+    if(pawn && !fatal && !chunks && momentum && (type!=ACTOR_TENTACLE || s->phase==NY_DROP)){
+        /* Carcass.TakeDamage adds momentum to an already moving body. */
+        CampaignDebris *d=moving_actor(c,i);
+        int32_t dir[3];
+        int dist=ny_delta(origin,at,dir);
+        if(d && dist){
+            int scale=c->map->unit_scale_q16;
+            double ratio=force*scale/(60*sqrt((double)dist));
+            for(int k=0;k<3;k++){
+                int speed=d->velocity[k]+(int)(dir[k]*ratio);
+                d->velocity[k]=speed>20*scale?20*scale:speed< -20*scale?-20*scale:speed;
+            }
+            chunks=c->ticks-s->timer>=35 && d->velocity[1]>150*scale/60;
+        }
+    }
     if(!chunks){
         if(pawn){
-            if(type!=ACTOR_TENTACLE || s->phase==NY_DROP)
-                kick_actor(c,i,origin,force,fatal?force/2+30:force/3);
+            if(fatal && type!=ACTOR_TENTACLE)
+                kick_actor(c,i,origin,force,force/2+30);
         }else if(c->role[i]==ROLE_BODY)s->timer=c->ticks+10;
         return;
     }
@@ -69,6 +84,6 @@ static void corpse_hit(Campaign *c,unsigned i,unsigned damage,const int32_t at[3
             g->velocity[j]=(int32_t)((int64_t)speed*c->map->unit_scale_q16/60);
         }
     }
-    if(type==ACTOR_LOOT_BODY)release_loot(c,i,0);
+    if(type==ACTOR_LOOT_BODY)release_loot(c,i,0,0);
 }
 #endif

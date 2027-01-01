@@ -1,0 +1,16 @@
+ROM e1edd531206118969ef17de39d78fd7b87ae72612658da2792a2d0a8b05233ee
+original placement (0, 0, 1, 0, -1, 0, 0, 32312, 332, 951, -6847)
+wander 0 (0, 0, 1, 164, 80, 1, 0, 11772, 2860, 1076, -8765)
+wander 45 (635, 0, 1, 209, 195, 44, 0, 11772, 2916, 1077, -8720)
+graze 46 duration 146
+graze 44 duration 230
+graze 45 duration 69
+output Hz 32728.498046875 frames 75495
+rabbit_call peak 0.861 at 1.164 s
+call score 0.8613610819514651
+bump 0 (0, 0, 1, 0, -1, 0, 0, 8192, 2860, 1076, -8765)
+bump 3 (1, 0, 1, 464, 273, 30, 0, 31872, 2858, 1090, -8781)
+bump 47 (1, 0, 1, 509, 0, 47, 0, 31872, 2846, 1076, -8877)
+bump 56 (1, 0, 1, 518, 193, 50, 0, 31872, 2846, 1076, -8877)
+max rise 58 phases [0, 30, 47, 50]
+PASS grazing, CallBn in mixed audio, contact, airborne jump, landing and diagnostics
